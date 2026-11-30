@@ -117,7 +117,11 @@ const rotas: [string, string, Handler][] = [
     leituras: db().prepare("SELECT * FROM leituras WHERE inv_id = ? AND codpro = ? ORDER BY id").all(Number(p[0]), p[1]),
   })],
   ["GET", "inventarios/:id/fechamento", ({ p }) => I.fechamento(Number(p[0]))],
-  ["POST", "inventarios/:id/avancar", ({ p, body }) => I.avancar(Number(p[0]), body)],
+  // auditoria só se encerra na gestão: a liberação "finalizar etapa no coletor" cobre contagem e recontagem
+  ["POST", "inventarios/:id/avancar", ({ p, body, usuario }) => {
+    if (I.getInv(p[0]).etapa === "AUDITORIA" && !(usuario && PM.de(usuario).includes("inventario_gestao"))) throw new Erro("A auditoria só é encerrada pela gestão do inventário.", 403);
+    return I.avancar(Number(p[0]), body);
+  }],
   ["POST", "inventarios/:id/auditar", ({ p, body }) => ({ resultados: I.auditar(Number(p[0]), body) })],
   ["POST", "inventarios/:id/desconsiderar", ({ p, body }) => I.desconsiderar(Number(p[0]), body)],
   ["GET", "inventarios/:id/ajustes", ({ p }) => I.ajustes(Number(p[0]))],

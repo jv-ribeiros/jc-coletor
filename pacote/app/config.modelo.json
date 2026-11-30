@@ -17,8 +17,7 @@
   "regras": {
     "toleranciaQtd": 0,
     "toleranciaPct": 0,
-    "exigirLocal": false,
-    "exigirEquipeDiferente": true
+    "exigirLocal": false
   },
   "lancamento": {
     "codfun": null,

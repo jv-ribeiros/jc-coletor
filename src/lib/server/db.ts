@@ -11,7 +11,7 @@ export type Config = {
   cadastro?: { codfor?: number; aceitarSemTrigger?: boolean; campoCaixa?: "QNTCAI" | "LOTECO" };
   xml?: { importadas?: string };
   producao?: { lancamentoAutomatico?: boolean; bloquearSaldoNegativo?: boolean };
-  regras: { toleranciaQtd: number; toleranciaPct: number; exigirLocal: boolean; exigirEquipeDiferente: boolean };
+  regras: { toleranciaQtd: number; toleranciaPct: number; exigirLocal: boolean };
   lancamento: { codfun: number | null; obs: string };
 };
 // OPS_CONFIG: outro arquivo de configuração (ex.: base de teste) sem mexer no config.json

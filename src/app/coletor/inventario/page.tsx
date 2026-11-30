@@ -707,7 +707,7 @@ function ListaItens({ itens, etapa, local, escolher, finalizar }: { itens: Row[]
   const padrao: Filtros = { status: "pend", tipo: "", ord: aud ? "valor" : "nome", loc: "", grupo: "", agrupar: "" };
   const [f, setF] = useState<Filtros>(() => ({ ...padrao, ...ls.get<Partial<Filtros>>(chaveF, {}) }));
   const [busca, setBusca] = useState(""), [limite, setLimite] = useState(150), [painel, setPainel] = useState(false), [fechados, setFechados] = useState<Set<string>>(new Set());
-  const podeFin = usePode()(["inventario_finalizar", "inventario_gestao"]);
+  const podeFin = usePode()(["inventario_finalizar", "inventario_gestao"]) && etapa !== 3; // auditoria se encerra na gestão
   const refTopo = useRef<HTMLDivElement>(null), [altTopo, setAltTopo] = useState(80);
   useEffect(() => {
     const el = refTopo.current; if (!el) return;
@@ -783,7 +783,7 @@ function ListaItens({ itens, etapa, local, escolher, finalizar }: { itens: Row[]
         : !todos.length ? <div className="lcd"><b>Lista vazia</b><p>Nenhum item nesta etapa.</p></div>
         : tudoFeito ? (
           <div className="lcd" style={{ marginTop: 10 }}><CircleCheck /><b>{TUDO[etapa]}</b>
-            <p>{fq(todos.length)} {todos.length === 1 ? "item" : "itens"} com leitura. {podeFin ? "Confira as leituras antes de finalizar." : "Avise o responsável para finalizar."}</p>
+            <p>{fq(todos.length)} {todos.length === 1 ? "item" : "itens"} com leitura. {podeFin ? "Confira as leituras antes de finalizar." : etapa === 3 ? "A gestão encerra a auditoria." : "Avise o responsável para finalizar."}</p>
             {podeFin && finalizar}
             <button className="bt2" onClick={() => muda({ status: "feito" })}>Ver os {fq(todos.length)} {W.feito}</button>
           </div>)

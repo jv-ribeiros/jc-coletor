@@ -1,12 +1,13 @@
 "use client";
-// Coletor › Inventário: finalizar contagem, recontagem ou auditoria. Só aparece para quem tem a liberação.
+// Coletor › Inventário: finalizar contagem ou recontagem. Só aparece para quem tem a liberação.
 import { useState } from "react";
 import { Flag } from "lucide-react";
 import { Button, useConfirm, useToast } from "@/components/ui";
 import { usePode } from "@/components/topo";
 import { ApiErro, NOME_ETAPA, api, fdata, type Row } from "@/lib/client";
 
-const NOME: Record<string, string> = { CONTAGEM: "contagem", RECONTAGEM: "recontagem", AUDITORIA: "auditoria" };
+// auditoria não: ela se encerra na gestão (Inventário › Encerrar auditoria), nunca no coletor
+const NOME: Record<string, string> = { CONTAGEM: "contagem", RECONTAGEM: "recontagem" };
 
 export function FinalizarEtapa({ invId, etapa, naoEnviadas, feito }: { invId: number; etapa: string; naoEnviadas: number; feito: () => void }) {
   const pode = usePode()(["inventario_finalizar", "inventario_gestao"]), [oc, setOc] = useState(false), toast = useToast(), { confirmar, dialogo } = useConfirm();

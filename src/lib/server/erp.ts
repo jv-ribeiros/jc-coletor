@@ -80,7 +80,7 @@ async function saldos(db: FB.Database, codemp: number, data: Date, codpros?: str
 }
 
 // Foto do estoque: produtos ativos ou com saldo na empresa escolhida.
-// Marca = TERGRUPOS (terceiro grupo do Lieto); Tipo = TIPPRO (V venda / B beneficiamento).
+// Foto do estoque: só produtos ativos (inativo nunca entra, mesmo com saldo).
 export async function lerProdutos(codemp: number, data: Date): Promise<ProdutoErp[]> {
   return comConexao(async (db) => {
     const rows = await consultar(db, `
@@ -93,7 +93,7 @@ export async function lerProdutos(codemp: number, data: Date): Promise<ProdutoEr
     const { mapa } = await saldos(db, codemp, data), ad = await adicionais(db);
     return rows
       .map((r) => ({ r, saldo: Math.round((mapa.get(txt(r.CODPRO)) || 0) * 1e4) / 1e4 }))
-      .filter(({ r, saldo }) => txt(r.PROATI) !== "N" || saldo !== 0)
+      .filter(({ r }) => txt(r.PROATI) !== "N")
       .map(({ r, saldo }) => ({
         codpro: txt(r.CODPRO), codint: txt(r.CODINT), nompro: txt(r.NOMPRO), unipro: txt(r.UNIPRO),
         codbar: txt(r.CODBAR), coddum: txt(r.CODDUM), eantri: txt(r.EANTRI), extras: ad.get(txt(r.CODPRO)), precus: num(r.PRECUS), saldo,

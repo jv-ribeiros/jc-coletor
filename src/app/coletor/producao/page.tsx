@@ -120,7 +120,7 @@ export default function ColetorProducao() {
             <label className="block"><span className="mb-1 block text-[13px] font-semibold text-muted">Quantidade produzida {prod ? `(${prod.unipro})` : ""} {prod && nomeFator(prod.fator)}{prod?.fator && prod.fator !== 1 && n > 0 ? ` = ${fq(n)} ${prod.unipro}` : ""}</span>
               <input ref={refQtd} value={qtd} disabled={!prod} onChange={(e) => setQtd(e.target.value.replace(/[^\d,.]/g, ""))} inputMode="decimal" enterKeyHint="done" onKeyDown={(e) => { if (e.key === "Enter") confirmar(); }}
                 className="h-16 w-full bg-white px-4 text-center text-[32px] font-bold tabular outline-none focus:ring-brand-500 disabled:bg-slate-100" placeholder="0" /></label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <label className="block"><span className="mb-1 block text-[13px] font-semibold text-muted">Lote</span>{prod ? <SelectLote codpro={prod.codpro} valor={lote} mudar={setLote} className="h-12 w-full bg-white px-3 text-[15px] font-semibold outline-none disabled:bg-slate-100" /> : <select disabled className="h-12 w-full bg-slate-100 px-3" />}</label>
               <label className="block"><span className="mb-1 block text-[13px] font-semibold text-muted">Data</span><input type="date" value={data} disabled={!prod} max={hoje()} onChange={(e) => setData(e.target.value)} className="h-12 w-full bg-white px-3 text-[15px] outline-none focus:ring-brand-500 disabled:bg-slate-100" /></label>
             </div>

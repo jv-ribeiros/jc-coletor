@@ -435,10 +435,6 @@ function registrar(inv: Row, l: Row, usuario: string, dispositivo: string) {
   if (item.situacao === DESC) throw new Erro("Item desconsiderado deste inventário. Peça à gestão para reconsiderá-lo.");
   if (etapa === 2 && item.situacao !== "RECONTAR") throw new Erro("Item fora da lista de recontagem.");
   if (etapa === 3 && !["AUDITAR", "AUDITADO"].includes(item.situacao)) throw new Erro("Item fora da lista de auditoria.");
-  if (etapa === 2 && cfg.regras.exigirEquipeDiferente) {
-    const contou = db().prepare("SELECT 1 FROM leituras WHERE inv_id = ? AND etapa = 1 AND codpro = ? AND usuario = ? AND cancelada = 0").get(inv.id, c.codpro, usuario);
-    if (contou) throw new Erro("Você contou este item. A recontagem deve ser feita por outra pessoa.");
-  }
   // Auditoria grava a quantidade FINAL: a leitura mais nova do item substitui as anteriores (nunca soma).
   const lido = String(l.em || agora());
   let velha = false;
