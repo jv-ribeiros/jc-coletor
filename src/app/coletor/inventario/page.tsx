@@ -530,7 +530,7 @@ function App({ invId, trocar }: { invId: number; trocar: (i: number | null) => v
       <div className={cx("absolute inset-0 overflow-y-auto overscroll-contain", aba !== "lista" && "invisible")}>
         <div className="mx-auto max-w-xl">
         {!cat?.etapaNum ? <p className="p-6 text-center text-muted">Inventário sem etapa de contagem ativa.</p>
-          : <ListaItens itens={lista} etapa={cat.etapaNum} local={local} escolher={(c) => escolher(c, c, "lista")} finalizar={finalizar} />}
+          : <ListaItens itens={lista} etapa={cat.etapaNum} local={local} codigos={cat.codigos} escolher={(c, cod) => escolher(c, cod || c, "lista")} finalizar={finalizar} />}
         </div>
       </div>
 
@@ -702,7 +702,7 @@ const TUDO: Record<number, string> = { 1: "Tudo contado", 2: "Tudo recontado", 3
 const separaLocais = (s: unknown) => String(s || "").split(",").map((x) => x.trim()).filter((x) => x && x !== "0");
 type Filtros = { status: string; tipo: string; ord: string; loc: string; grupo: string; agrupar: string };
 
-function ListaItens({ itens, etapa, local, escolher, finalizar }: { itens: Row[] | null; etapa: number; local: string; escolher: (codpro: string) => void; finalizar: React.ReactNode }) {
+function ListaItens({ itens, etapa, local, codigos, escolher, finalizar }: { itens: Row[] | null; etapa: number; local: string; codigos?: Record<string, string>; escolher: (codpro: string, codigo?: string) => void; finalizar: React.ReactNode }) {
   const aud = etapa === 3, chaveF = "lista" + etapa; // chave nova: quem tinha "agrupar por grupo" salvo da tela antiga começa sem agrupar
   const padrao: Filtros = { status: "pend", tipo: "", ord: aud ? "valor" : "nome", loc: "", grupo: "", agrupar: "" };
   const [f, setF] = useState<Filtros>(() => ({ ...padrao, ...ls.get<Partial<Filtros>>(chaveF, {}) }));
@@ -721,6 +721,8 @@ function ListaItens({ itens, etapa, local, escolher, finalizar }: { itens: Row[]
   const locais = useMemo(() => [...new Set(todos.flatMap((i) => separaLocais(i.locais)))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [todos]);
   const gruposOpc = useMemo(() => [...new Set(todos.map((i) => i.grupo || "Sem grupo"))].sort(), [todos]);
   const palavras = useMemo(() => norm(busca.trim()).split(/\s+/).filter(Boolean), [busca]);
+  // código de barras (o do produto ou os similares do catálogo): acha o item mesmo com filtro ligado
+  const porCodigo = busca.trim() ? codigos?.[chave(busca.trim())] : undefined;
   // grupo, local e falta/sobra valem também na busca; "mostrar" (a fazer/feitos) não
   const noFiltro = useMemo(() => todos.filter((i) => {
     if (aud && f.tipo === "falta" && !((i.dif ?? 0) < 0)) return false;
@@ -731,6 +733,7 @@ function ListaItens({ itens, etapa, local, escolher, finalizar }: { itens: Row[]
   }), [todos, aud, f.tipo, f.loc, f.grupo]);
   const pendF = noFiltro.filter((i) => !i.feito).length, nPend = todos.filter((i) => !i.feito).length;
   const lista = useMemo(() => {
+    if (porCodigo) return todos.filter((i) => i.codpro === porCodigo);
     const l = noFiltro.filter((i) => {
       if (palavras.length) { const h = norm(`${i.nompro} ${i.codpro} ${i.locais || ""} ${i.grupo} ${i.subgrupo} ${i.marca}`); return palavras.every((w) => h.includes(w)); }
       return f.status === "pend" ? !i.feito : f.status === "feito" ? !!i.feito : true;
@@ -743,7 +746,7 @@ function ListaItens({ itens, etapa, local, escolher, finalizar }: { itens: Row[]
     };
     const ord = cmp[f.ord] || cmp.nome;
     return l.sort((a, b) => (palavras.length ? Number(!!a.feito) - Number(!!b.feito) : 0) || ord(a, b) || a.nompro.localeCompare(b.nompro));
-  }, [noFiltro, palavras, f.status, f.ord]);
+  }, [noFiltro, todos, porCodigo, palavras, f.status, f.ord]);
 
   const secoes = useMemo(() => {
     if (!f.agrupar) return [{ k: "", itens: lista }];
@@ -771,7 +774,7 @@ function ListaItens({ itens, etapa, local, escolher, finalizar }: { itens: Row[]
         <div className="lbar">
           <div className="lbusca">
             <Search />
-            <input value={busca} onChange={(e) => { setBusca(e.target.value); setLimite(150); }} placeholder={aud ? "Procurar nas diferenças" : "Procurar nome, código ou rua"} autoComplete="off" enterKeyHint="search" />
+            <input value={busca} onChange={(e) => { setBusca(e.target.value); setLimite(150); }} placeholder={aud ? "Procurar nas diferenças" : "Procurar nome, código, código de barras ou rua"} autoComplete="off" enterKeyHint="search" />
             {busca && <button onClick={() => setBusca("")} aria-label="Limpar busca"><X className="size-6" /></button>}
           </div>
           <button onClick={() => setPainel(true)} className={cx("lfil", faixa.length > 0 && "on")} aria-label="Mostrar e ordenar"><SlidersHorizontal className="size-6" />{faixa.length > 0 && <i>{faixa.length}</i>}</button>
