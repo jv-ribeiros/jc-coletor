@@ -122,7 +122,12 @@ export function FormTransformacao({ salvo }: { salvo?: () => void }) {
       <div><Rot n="Sai" />{!o ? <BuscaProduto lista={lista} escolher={(p) => { setO(p); setUid(novoUid()); }} /> : <div className="flex min-h-12 items-center justify-between gap-2 border border-line bg-white px-3 text-sm"><b>{o.nompro} ({o.unipro})</b><Button size="sm" variant="ghost" onClick={() => setO(null)}>Trocar</Button></div>}</div>
       <Campo nome={`Quantidade que sai${o ? ` (${o.unipro})` : ""}${rotFator(o, q)}`}><input inputMode="decimal" className={campoCol} disabled={!o} value={q} onChange={(e) => { setQ(e.target.value); setUid(novoUid()); }} /></Campo>
       <div><Rot n="Entra" />{!d ? <>
-        {ops.map((x) => <button key={x.codpro} onClick={() => { setD(x); setUid(novoUid()); }} className="mb-1 block w-full border border-brand-200 bg-brand-50 p-3 text-left text-sm"><b>{x.nompro}</b><span className="block text-muted">{x.abre ? `1 ${o?.unipro} = ${fq(x.un)} ${x.unipro}` : `${fq(x.un)} ${o?.unipro} = 1 ${x.unipro}`}</span></button>)}
+        {/* sugestão tem cara de botão (borda forte, "Escolher"): parecia aviso e o operador não tocava */}
+        {ops.length > 0 && <p className="mb-1 text-[13px] font-semibold text-brand-800">Toque para escolher:</p>}
+        {ops.map((x) => <button key={x.codpro} onClick={() => { setD(x); setUid(novoUid()); }} className="mb-2 flex min-h-[64px] w-full items-center gap-3 rounded-2xl border-2 border-brand-700 bg-white p-3 text-left text-sm shadow-sm active:bg-brand-50">
+          <span className="min-w-0 flex-1"><b className="block text-[15px]">{x.nompro}</b><span className="block text-muted">{x.abre ? `1 ${o?.unipro} = ${fq(x.un)} ${x.unipro}` : `${fq(x.un)} ${o?.unipro} = 1 ${x.unipro}`}</span></span>
+          <span className="shrink-0 rounded-xl bg-brand-700 px-3 py-2 text-[14px] font-semibold text-white">Escolher</span></button>)}
+        {ops.length > 0 && <p className="mb-1 mt-1 text-[13px] text-muted">Ou procure outro produto:</p>}
         <BuscaProduto lista={lista} escolher={(p) => { setD(p); setUid(novoUid()); }} off={!o} /></> : <div className="flex min-h-12 items-center justify-between gap-2 border border-line bg-white px-3 text-sm"><b>{d.nompro} ({d.unipro})</b><Button size="sm" variant="ghost" onClick={() => setD(null)}>Trocar</Button></div>}</div>
       <Campo nome={`Quantidade que entra${d ? ` (${d.unipro})` : ""}`}><input inputMode="decimal" className={campoCol} disabled={!d || !!op} value={op ? (entra > 0 ? fq(entra) : "") : qp} onChange={(e) => { setQp(e.target.value); setUid(novoUid()); }} /></Campo>
       <Observacao valor={obs} mudar={(v) => { setObs(v); setUid(novoUid()); }} cabe={75} />

@@ -10,7 +10,7 @@
 // Assumido até haver pedidos reais na base (L1/L2): entra na fila o pedido liberado (DATLIB) e não encerrado nem baixado
 // (DATENC, DATBAI); a quantidade é a QNTBAS (convertida para a unidade do produto, que é a do coletor) ou, sem ela, a QNTPED.
 import { db } from "./db";
-import { adicionais, cods, fatores } from "./cadastro";
+import { adicionais, cods, fatores, palete } from "./cadastro";
 import { ve } from "./permissoes";
 import { Erro, agora, chave, evento, limparObs, r4, type Usuario } from "./comum";
 import { comConexao, consultar, dataDe, iso, lerBlob, num, txt, type Conexao } from "./fb";
@@ -169,6 +169,39 @@ function vista(r: Rec) {
     ...(fim ? { lidos: r.itens.filter((i) => final(i) > 0).length, divergentes: ped.filter((i) => final(i) !== i.qtd).length + r.itens.filter((i) => !doPedido(i) && i.con > 0).length } : {}) };
 }
 export const obter = (id: number) => vista(ler(id));
+
+// ---------- folhas dos paletes (Coletor › Etiquetas › Recebimento) ----------
+// Só recebimento terminado: antes disso a contagem é cega e pode ser recontada.
+// Um grupo por produto e validade/lote, com a quantidade final (a recontagem, se houve).
+const VALIDOS = FINAIS;
+export function paraEtiquetas(q: string) {
+  const t = q.trim().toUpperCase(), desde = new Date(Date.now() - 7 * 864e5).toLocaleDateString("sv-SE");
+  return (db().prepare(`SELECT id, pedido, fornecedor, status, nota, criado_em, fechado_em, itens FROM recebimentos WHERE status IN (${VALIDOS.map(() => "?").join(",")}) AND (criado_em >= ? OR ? <> '')
+    ORDER BY id DESC LIMIT 100`).all(...VALIDOS, desde, t) as Row[])
+    .map((r): Row => ({ ...r, its: (JSON.parse(r.itens) as Item[]).filter((i) => !i.semcad && final(i) > 0) }))
+    .filter((r) => !t || String(r.pedido) === t || String(r.fornecedor || "").toUpperCase().includes(t) || r.its.some((i: Item) => i.nompro.toUpperCase().includes(t) || i.codpro === t))
+    .slice(0, 40)
+    .map((r) => ({ id: r.id, pedido: r.pedido, fornecedor: r.fornecedor, status: r.status, nota: r.nota ? JSON.parse(r.nota).numnot : null, em: r.fechado_em || r.criado_em, produtos: r.its.length }));
+}
+export function etiquetas(id: number) {
+  const r = ler(id);
+  if (!VALIDOS.includes(r.status)) throw new Erro("Este recebimento ainda não terminou: as folhas saem depois de conferido.", 409);
+  const sv = semValidade(r.itens.map((i) => i.codpro)), grupos: Row[] = [];
+  for (const i of r.itens.filter((x) => !x.semcad && final(x) > 0)) {
+    const vs = Object.entries(valsFinal(i)).filter(([, q]) => q > 0);
+    for (const [k, q] of vs.length ? vs : [["|", final(i)] as [string, number]]) {
+      const [validade, lote] = k.split("|");
+      grupos.push({ codpro: i.codpro, nompro: i.nompro, unipro: i.unipro, qtd: r4(q), validade: validade || (sv.has(i.codpro) ? "sem" : null), lote: lote || "",
+        ean: i.codigos.find((c) => /^\d{13}$/.test(c)) || "", palete: palete(i.codpro) });
+    }
+  }
+  return { id: r.id, pedido: r.pedido, fornecedor: r.fornecedor, nota: r.nota ? JSON.parse(r.nota).numnot : null, em: r.fechado_em || r.criado_em, grupos };
+}
+export function etiquetasImpressas(id: number, b: Row, u: Usuario) {
+  ler(id);
+  evento("recebimento", id, u, "IMPRIMIU FOLHAS DOS PALETES", `${String(b.nompro || b.codpro || "")} · ${Math.max(0, Math.floor(Number(b.folhas) || 0))} folha(s) · ${b.validade === "sem" ? "sem validade" : `validade ${String(b.validade || "").split("-").reverse().join("/")}`}`);
+  return { ok: true };
+}
 
 // "Você parou aqui": recebimento aberto por este usuário (produtos lidos, nunca quantidade)
 export function minhas(u: Usuario) {

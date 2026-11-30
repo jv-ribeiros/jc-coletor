@@ -1,0 +1,132 @@
+"use client";
+// Coletor › Etiquetas: imprimir avulso. Desenho: design/pages/etiquetas-avulsas_v2.html.
+//   Volume       adesivo do pedido na Zebra (o mesmo do fim da conferência), todos ou só os volumes escolhidos.
+//   Produção     escolhe o apontamento (últimos 7 dias, de todos) → folhas dos paletes em meia A4.
+//   Recebimento  escolhe o recebimento terminado e o produto (por validade/lote) → folhas dos paletes em meia A4.
+// Cada caminho segue a liberação do módulo de origem; sem ela, esmaece com o motivo.
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { ChevronRight, Factory, PackageCheck, Printer, Search, Tags, TriangleAlert } from "lucide-react";
+import { Esqueleto, Tela } from "@/components/coletor";
+import { usePode } from "@/components/topo";
+import { cx } from "@/components/ui";
+import { api, fdata, fq, type Row } from "@/lib/client";
+
+export default function Pagina() { return <Suspense><Etiquetas /></Suspense>; }
+
+const ABAS: Record<string, string> = { volume: "Volume", producao: "Produção", recebimento: "Recebimento" };
+
+function Etiquetas() {
+  const aba = useSearchParams().get("aba") || "", router = useRouter(), pode = usePode();
+  const ir = (a: string) => router.push(a ? `/coletor/etiquetas?aba=${a}` : "/coletor/etiquetas");
+  const ok = { volume: pode(["conferencia", "conferencia_gestao"]), producao: pode(["producao", "producao_gestao"]), recebimento: pode(["recebimento", "recebimento_gestao"]) };
+
+  if (aba === "volume") return <Tela titulo="Volume" sub="Adesivo do pedido na Zebra" voltar={() => ir("")}><Volume /></Tela>;
+  if (aba === "producao") return <Tela titulo="Produção" sub="Escolha o apontamento" voltar={() => ir("")}><Producao /></Tela>;
+  if (aba === "recebimento") return <Tela titulo="Recebimento" sub="Escolha o recebimento" voltar={() => ir("")}><Recebimento /></Tela>;
+  const op = (k: keyof typeof ok, Ic: typeof Tags, sub: string, motivo: string) => (
+    <button key={k} className="linha" disabled={!ok[k]} onClick={() => ir(k)}>
+      <Ic className="size-8 shrink-0" strokeWidth={1.8} /><div><b>{ABAS[k]}</b><small>{ok[k] ? sub : motivo}</small></div><ChevronRight />
+    </button>);
+  return (
+    <Tela titulo="Etiquetas" sub="Imprimir avulso">
+      {op("volume", Tags, "Adesivo do pedido na Zebra · todos ou alguns", "Precisa da liberação da Conferência")}
+      {op("producao", Factory, "Folhas dos paletes do apontamento", "Precisa da liberação da Produção")}
+      {op("recebimento", PackageCheck, "Folhas dos paletes do que chegou", "Precisa da liberação do Recebimento")}
+    </Tela>
+  );
+}
+
+// busca com espera: só pergunta ao servidor quando a pessoa para de digitar
+function useBusca<T>(url: (q: string) => string | null) {
+  const [q, setQ] = useState(""), [d, setD] = useState<T | null>(null), [erro, setErro] = useState("");
+  useEffect(() => {
+    const u = url(q.trim()); if (!u) return;
+    let vivo = true;
+    const t = setTimeout(() => api<T>(u).then((r) => { if (vivo) { setD(r); setErro(""); } }).catch((e) => vivo && setErro((e as Error).message)), q ? 350 : 0);
+    return () => { vivo = false; clearTimeout(t); };
+  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { q, setQ, d, erro };
+}
+
+function Campo({ valor, mudar, dica, numerico }: { valor: string; mudar: (v: string) => void; dica: string; numerico?: boolean }) {
+  return <label className="campo-ic"><Search /><input value={valor} onChange={(e) => mudar(e.target.value)} placeholder={dica} inputMode={numerico ? "numeric" : "search"} autoComplete="off" /></label>;
+}
+
+// ---------- Volume ----------
+function Volume() {
+  const [num, setNum] = useState(""), [p, setP] = useState<Row | null>(null), [erro, setErro] = useState(""), [oc, setOc] = useState(false);
+  const [esc, setEsc] = useState<number[] | null>(null), [r, setR] = useState<Row | null>(null);
+  async function ver() {
+    const n = Number(num.replace(/\D/g, "")); if (!n) return;
+    setOc(true); setErro(""); setP(null); setR(null); setEsc(null);
+    try { setP(await api(`etiquetas/volume/${n}`)); } catch (e) { setErro((e as Error).message); } finally { setOc(false); }
+  }
+  async function imprimir(volumes?: number[]) {
+    setOc(true);
+    try { setR(await api("conferencia/adesivos", { pedidos: [p!.pedido], volumes })); setEsc(null); } catch (e) { setR({ ok: false, erro: (e as Error).message }); } finally { setOc(false); }
+  }
+  const total = Math.max(1, Number(p?.volumes) || 0);
+  return <>
+    <form onSubmit={(e) => { e.preventDefault(); ver(); }} className="space-y-3">
+      <Campo valor={num} mudar={(v) => { setNum(v.replace(/\D/g, "")); setP(null); setR(null); setErro(""); }} dica="Nº do pedido" numerico />
+      {!p && <button className="bt1" disabled={!num || oc}>{oc ? "Procurando…" : "Ver o pedido"}</button>}
+    </form>
+    {erro && <div className="aviso-a">{erro}</div>}
+    {p && <>
+      <div className="im"><div><Printer /><div><b>{p.cliente}</b><small>{p.cidade} · {p.volumes ? `${p.volumes} ${p.volumes === 1 ? "volume" : "volumes"}` : "sem volumes no Lieto: sai 1/1"}</small></div></div>
+        <small>Sai na {p.impressora || "impressora do adesivo (escolha em Sistema › Impressoras)"}</small></div>
+      {r && (r.ok
+        ? <div className="im sa"><div><Printer /><div><b>{r.n} {r.n === 1 ? "adesivo enviado" : "adesivos enviados"}</b><small>{r.impressora}</small></div></div></div>
+        : <div className="im am"><div><TriangleAlert /><div><b>Os adesivos não saíram</b><small>{r.erro}</small></div></div></div>)}
+      {esc ? <>
+        <div className="secao">Toque nos volumes</div>
+        <div className="vs">{Array.from({ length: total }, (_, k) => k + 1).map((v) => <button key={v} className={cx(esc.includes(v) && "on")} onClick={() => setEsc((x) => (x!.includes(v) ? x!.filter((y) => y !== v) : [...x!, v]))}>{v}/{total}</button>)}</div>
+        <button className="bt1" disabled={!esc.length || oc} onClick={() => imprimir([...esc].sort((a, b) => a - b))}>{oc ? "Enviando…" : esc.length ? `Imprimir ${esc.length} ${esc.length === 1 ? "adesivo" : "adesivos"}` : "Escolha os volumes"}</button>
+        <button className="bt2 w-full" onClick={() => setEsc(null)}>Voltar</button>
+      </> : <>
+        <button className="bt1" disabled={oc} onClick={() => imprimir()}>{oc ? "Enviando…" : r && !r.ok ? "Tentar de novo" : total === 1 ? "Imprimir o adesivo" : `Todos os ${total}`}</button>
+        {total > 1 && <button className="bt2 w-full" onClick={() => setEsc([])}>Só alguns</button>}
+      </>}
+    </>}
+  </>;
+}
+
+// ---------- Produção ----------
+function Producao() {
+  const b = useBusca<Row[]>((q) => `etiquetas/producoes?q=${encodeURIComponent(q)}`);
+  return <>
+    <Campo valor={b.q} mudar={b.setQ} dica="Produto, código, nº ou lote" />
+    {b.erro && <div className="aviso-a">{b.erro}</div>}
+    {!b.d && !b.erro ? <Esqueleto n={4} /> : b.d && !b.d.length ? <div className="vazio"><b>Nenhum apontamento</b>{b.q ? "A busca não achou nada." : "Nada apontado nos últimos 7 dias."}</div>
+      : b.d?.map((p) => (
+        <Link key={p.id} href={`/coletor/producao/${p.id}/paletes`} className="linha">
+          <div><b>{p.nompro}</b><small>{fq(p.qtd)} {p.unipro}{p.lote ? ` · lote ${p.lote}` : ""} · {fdata(p.criado_em).slice(0, 5)} {String(p.criado_em).slice(11, 16)} · {p.usuario}</small></div><ChevronRight />
+        </Link>))}
+  </>;
+}
+
+// ---------- Recebimento ----------
+function Recebimento() {
+  const b = useBusca<Row[]>((q) => `etiquetas/recebimentos?q=${encodeURIComponent(q)}`), [sel, setSel] = useState<Row | null>(null), [g, setG] = useState<Row | null>(null), [erro, setErro] = useState("");
+  useEffect(() => { setG(null); setErro(""); if (sel) api<Row>(`etiquetas/recebimento/${sel.id}`).then(setG).catch((e) => setErro((e as Error).message)); }, [sel]);
+  if (sel) return <>
+    <button className="linha" onClick={() => setSel(null)}><div><b>Pedido {sel.pedido}</b><small>{sel.fornecedor}{sel.nota ? ` · NF ${sel.nota}` : ""} · trocar</small></div></button>
+    {erro && <div className="aviso-a">{erro}</div>}
+    <div className="secao">Escolha o produto</div>
+    {!g && !erro ? <Esqueleto n={3} /> : g?.grupos?.map((x: Row, k: number) => (
+      <Link key={k} href={`/coletor/etiquetas/recebimento/${sel.id}/${k}`} className="linha">
+        <div><b>{x.nompro}</b><small>{fq(x.qtd)} {x.unipro} · {x.validade === "sem" ? "sem validade" : x.validade ? `validade ${x.validade.split("-").reverse().join("/")}` : "validade não lida"}{x.lote ? ` · lote ${x.lote}` : ""}</small></div><ChevronRight />
+      </Link>))}
+  </>;
+  return <>
+    <Campo valor={b.q} mudar={b.setQ} dica="Pedido, fornecedor ou produto" />
+    {b.erro && <div className="aviso-a">{b.erro}</div>}
+    {!b.d && !b.erro ? <Esqueleto n={4} /> : b.d && !b.d.length ? <div className="vazio"><b>Nenhum recebimento</b>{b.q ? "A busca não achou nada." : "Nenhum recebimento terminado nos últimos 7 dias."}</div>
+      : b.d?.map((r) => (
+        <button key={r.id} className="linha" onClick={() => setSel(r)}>
+          <div><b>Pedido {r.pedido} · {r.fornecedor}</b><small>{fdata(String(r.em).slice(0, 10))}{r.nota ? ` · NF ${r.nota}` : ""} · {r.produtos} {r.produtos === 1 ? "produto" : "produtos"}</small></div><ChevronRight />
+        </button>))}
+  </>;
+}

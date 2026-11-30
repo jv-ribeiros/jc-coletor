@@ -344,6 +344,12 @@ export async function imprimirAdesivos(lista: { pedido: number; volumes?: number
     return { ok: false, n, impressora: i.nome, erro: (e as Error).message, pedidos: por };
   }
 }
+// Coletor › Etiquetas › Volume: de quem é o pedido e quantos volumes, antes de imprimir
+export async function previaAdesivo(pedido: number) {
+  const a = (await dados([pedido])).get(pedido);
+  if (!a) throw new Erro(`Pedido ${pedido} não encontrado.`, 404);
+  return { pedido: a.pedido, cliente: a.cliente, cidade: a.cidade, volumes: a.volumes, impressora: adesivoColetor().impressora };
+}
 export const adesivoColetor = () => { const c = adesivoCfg(); return { impressora: c.impressora ? (db().prepare("SELECT nome FROM impressoras WHERE id = ?").get(c.impressora) as Row | undefined)?.nome || null : null, auto: c.auto }; };
 
 // fim da conferência: com a impressora do adesivo escolhida e "imprimir sozinho" ligado, os adesivos saem já

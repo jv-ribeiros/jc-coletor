@@ -250,25 +250,30 @@ body.coletor .inv .lfim { padding: 16px 12px 24px; }
   body.coletor .inv header { padding-top: 4px; padding-bottom: 4px; } body.coletor .inv nav button { height: 64px; } body.coletor .inv .teclado ~ button { height: 60px; min-height: 60px; margin-top: 6px; }
 }
 
-/* ---------- folha de identificação do palete: meia A4 deitada (210 × 148,5 mm). Desenho: design/pages/folha-palete_v4.html (opção A) ----------
-   Uma grade só (moldura e divisões na mesma linha, cantos retos), fonte condensada, tudo centralizado na célula.
-   Os tamanhos de letra saem da medida na tela (useTamanhos); os daqui valem até a medida chegar. */
-.fpal .fo { width: 210mm; height: 148.5mm; box-sizing: border-box; padding: 7mm; background: #fff; color: #000; font-family: var(--font-palete), "Arial Narrow", sans-serif; overflow: hidden; }
-.fpal .fo .g { height: 100%; box-sizing: border-box; border: .7mm solid #000; display: grid; grid-template-rows: minmax(0, 1fr) 42mm; }
-.fpal .fo .lb { display: block; text-align: center; font-size: 10pt; font-weight: 400; letter-spacing: .09em; text-transform: uppercase; line-height: 1; }
-.fpal .fo .pr { display: flex; flex-direction: column; min-height: 0; padding: 4mm 5mm; border-bottom: .7mm solid #000; }
-.fpal .fo .nm { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; text-align: center; margin-top: 1mm; font-size: 40pt; font-weight: 700; line-height: 1.04; text-transform: uppercase; overflow: hidden; }
-.fpal .fo .bx { display: grid; grid-template-columns: 62fr 38fr; min-height: 0; }
-.fpal .fo .va, .fpal .fo .qt { display: flex; flex-direction: column; min-width: 0; padding: 4mm 5mm; }
-.fpal .fo .qt { border-left: .7mm solid #000; }
-/* data e quantidade: centralizadas; número e unidade na mesma linha de base (o span) */
-.fpal .fo .valor { flex: 1; display: flex; align-items: center; justify-content: center; white-space: nowrap; font-size: 50pt; font-weight: 700; line-height: .8; letter-spacing: -.005em; font-variant-numeric: tabular-nums; overflow: hidden; }
-.fpal .fo .valor small { font-size: .42em; font-weight: 400; margin-left: .22em; letter-spacing: .04em; line-height: 1; }
-/* a impressora é preto e branco: a célula preta é o destaque; print-color-adjust faz sair mesmo com "gráficos de fundo" desligado */
-.fpal .fo .va { background: #000; color: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-/* produto sem validade: a quantidade fica com o andar de baixo inteiro */
-.fpal .fo.sv .bx { grid-template-columns: 1fr; }
-.fpal .fo.sv .qt { border-left: 0; }
+/* ---------- folha de identificação do palete: meia A4 deitada (210 × 148,5 mm). Desenho: design/pages/etiquetas-avulsas_v2.html ----------
+   Para ler do chão, a 5–6 m: NOME em cima (até 2 linhas), VALIDADE numa faixa preta da largura toda, QUANTIDADE e PALETE n/N,
+   e o miúdo (código, lote, data, origem, EAN) no rodapé. Rótulos deitados na lateral. Os tamanhos de letra saem da medida na tela
+   (useTamanhos: cada texto cresce até encher a célula); os daqui valem até a medida chegar. Usada pela produção e pelo recebimento. */
+.fpal .fo { width: 210mm; height: 148.5mm; box-sizing: border-box; padding: 6mm; background: #fff; color: #000; font-family: var(--font-palete), "Arial Narrow", sans-serif; overflow: hidden; }
+.fpal .fo .g { height: 100%; box-sizing: border-box; border: .7mm solid #000; display: grid; grid-template-rows: 47mm 33mm 33mm minmax(0, 1fr); }
+.fpal .fo.sv .g { grid-template-rows: 52mm 61mm minmax(0, 1fr); }
+.fpal .fo .g > div { min-width: 0; min-height: 0; overflow: hidden; display: flex; align-items: center; border-bottom: .5mm solid #000; }
+.fpal .fo .lb { writing-mode: vertical-rl; transform: rotate(180deg); flex: none; width: 9mm; text-align: center; font-size: 10pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; line-height: 1; }
+.fpal .fo .pr { padding: 2mm 4mm; }
+.fpal .fo .nm { width: 100%; max-height: 100%; font-size: 40pt; font-weight: 700; line-height: 1.04; text-transform: uppercase; overflow: hidden; }
+.fpal .fo .valor { flex: 1; min-width: 0; text-align: center; white-space: nowrap; font-size: 60pt; font-weight: 700; line-height: .86; letter-spacing: -.005em; font-variant-numeric: tabular-nums; overflow: hidden; }
+.fpal .fo .valor small { font-size: .4em; margin-left: .15em; letter-spacing: .03em; }
+/* a impressora é preto e branco: a faixa preta é o destaque; print-color-adjust faz sair mesmo com "gráficos de fundo" desligado */
+.fpal .fo .va { background: #000; color: #fff; padding-right: 3mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.fpal .fo.sv .va { display: none !important; }
+.fpal .fo .qp > div { display: flex; align-items: center; height: 100%; min-width: 0; }
+.fpal .fo .qp .qt { flex: 1; }
+.fpal .fo .qp .pl { width: 34%; flex: none; border-left: .5mm solid #000; }
+.fpal .fo .g > .rp { border-bottom: 0; gap: 4mm; padding: 0 4mm; font-size: 10.5pt; line-height: 1.25; text-transform: uppercase; }
+.fpal .fo .rp .mi { flex: 1; min-width: 0; }
+.fpal .fo .rp .mi span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fpal .fo .rp .ean { flex: none; width: 42mm; text-align: center; font-size: 8pt; letter-spacing: .12em; }
+.fpal .fo .rp .ean svg { display: block; width: 100%; height: 11mm; }
 /* medida das letras: folhas em tamanho real fora da tela (precisam de layout para medir) */
 .fpal-medida { position: absolute; left: -10000px; top: 0; visibility: hidden; pointer-events: none; }
 .fpal-papel { display: none; }

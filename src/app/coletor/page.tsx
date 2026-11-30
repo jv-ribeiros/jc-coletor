@@ -2,7 +2,7 @@
 // Coletor: tarefas primeiro. O que a pessoa deixou aberto, depois o que espera, depois as rotinas.
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRightLeft, Check, ChevronRight, Factory, LogOut, Settings, PackageOpen, PackageX, ClipboardCheck, PackageCheck, ShieldAlert, Tags, Undo2, Shuffle, Warehouse } from "lucide-react";
+import { ArrowRightLeft, Check, ChevronRight, Factory, LogOut, Settings, PackageOpen, PackageX, ClipboardCheck, PackageCheck, Printer, ShieldAlert, Tags, Undo2, Shuffle, Warehouse } from "lucide-react";
 import { sair } from "@/components/acesso";
 import { Cabecalho } from "@/components/coletor";
 import { useConformidade, usePode } from "@/components/topo";
@@ -20,6 +20,8 @@ const MODULOS = [
   { href: "/coletor/perda", icone: PackageX, nome: "Perdas", rotina: "perda" },
   { href: "/coletor/kit", icone: PackageOpen, nome: "Kit", rotina: "kit" },
   { href: "/coletor/cadastro", icone: Tags, nome: "Cadastro", rotina: "cadastro" },
+  // Etiquetas avulsas: aparece para quem tem conferência, produção ou recebimento (cada caminho segue a sua liberação)
+  { href: "/coletor/etiquetas", icone: Printer, nome: "Etiquetas", rotina: "etiquetas", rotinas: ["conferencia", "conferencia_gestao", "producao", "producao_gestao", "recebimento", "recebimento_gestao"] },
 ];
 
 // Padrão Carregando (aprovado): cada bloco tem o lugar reservado desde a 1ª imagem; as rotinas vêm da última liberação guardada;
@@ -27,7 +29,7 @@ const MODULOS = [
 // a hora da liberação do PCP; de outro dia, com a data
 const liberado = (s: string) => { const d = s.slice(0, 10) === new Date().toLocaleDateString("sv-SE") ? "" : `${s.slice(8, 10)}/${s.slice(5, 7)}`; return [d, s.slice(11, 16)].filter(Boolean).join(" "); };
 export default function ColetorInicio() {
-  const u = sessao.usuario(), conf = useConformidade(), pode = usePode(), liberados = MODULOS.filter((m) => pode([m.rotina]));
+  const u = sessao.usuario(), conf = useConformidade(), pode = usePode(), liberados = MODULOS.filter((m) => pode("rotinas" in m ? m.rotinas : [m.rotina]));
   const cf = pode(["conferencia"]), rb = pode(["recebimento"]), iv = pode(["inventario"]);
   const [invId, setInvId] = useState<number | null>(null), [dia, setDia] = useState("");
   useEffect(() => { setInvId(ls.get<number | null>("invId", null)); const d = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }); setDia(d[0].toUpperCase() + d.slice(1)); }, []);

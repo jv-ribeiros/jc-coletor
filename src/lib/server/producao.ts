@@ -208,6 +208,14 @@ export function listar(q: URLSearchParams) {
   return { de, ate, producoes: (rows as Row[]).map(({ insumos, ...r }) => ({ ...r, total: r6((JSON.parse(insumos || "[]") as Insumo[]).reduce((s, i) => s + i.qtd * i.custo, 0)) })), pendentes: pend };
 }
 
+// Coletor › Etiquetas › Produção: apontamentos dos últimos 7 dias, de todos (busca por produto, código, nº ou lote)
+export function paraEtiquetas(q: string) {
+  const t = q.trim(), desde = new Date(Date.now() - 7 * 864e5).toLocaleDateString("sv-SE");
+  const w = t ? "AND (nompro LIKE ? OR codpro = ? OR CAST(id AS TEXT) = ? OR CAST(numide AS TEXT) = ? OR lote = ?)" : "AND criado_em >= ?";
+  return db().prepare(`SELECT id, codpro, nompro, unipro, qtd, lote, data, status, numide, usuario, criado_em, validade FROM producoes WHERE status <> 'CANCELADA' ${w} ORDER BY id DESC LIMIT 60`)
+    .all(...(t ? [`%${t}%`, t, t, t, t] : [desde]));
+}
+
 export function minhas(u: Usuario) {
   return db().prepare(`SELECT id, codpro, nompro, unipro, qtd, lote, data, status, erro, numide, criado_em FROM producoes
     WHERE codfun = ? AND criado_em >= ? ORDER BY id DESC LIMIT 200`).all(u.codfun, agora().slice(0, 10));
@@ -225,6 +233,7 @@ export async function paletes(id: number) {
     validade: p.validade || null,
     validade_lote: ls.find((l) => l.lote.toUpperCase() === String(p.lote).toUpperCase())?.validade ?? null,
     palete: palete(p.codpro),
+    ean: await comConexao(async (c) => { const x = (await consultar(c, "select codbar, eantri from produtos where codpro = ?", [p.codpro]))[0]; return [txt(x?.CODBAR), txt(x?.EANTRI)].find((v) => /^\d{13}$/.test(v)) || ""; }).catch(() => ""),
   };
 }
 

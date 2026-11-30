@@ -279,6 +279,12 @@ const rotas: [string, string, Handler][] = [
   ["POST", "producao/reprocessar", ({ usuario }) => P.reprocessar(usuario!)],
   ["GET", "producao/:id/paletes", ({ p }) => P.paletes(Number(p[0]))],
   ["POST", "producao/:id/paletes", ({ p, body, usuario }) => P.imprimirPaletes(Number(p[0]), body, usuario!)],
+  // Coletor › Etiquetas: volume (adesivo na Zebra), produção e recebimento (meia A4 pelo coletor)
+  ["GET", "etiquetas/volume/:pedido", ({ p }) => IM.previaAdesivo(Number(p[0]))],
+  ["GET", "etiquetas/producoes", ({ q }) => P.paraEtiquetas(q.get("q") || "")],
+  ["GET", "etiquetas/recebimentos", ({ q }) => RB.paraEtiquetas(q.get("q") || "")],
+  ["GET", "etiquetas/recebimento/:id", ({ p }) => RB.etiquetas(Number(p[0]))],
+  ["POST", "etiquetas/recebimento/:id", ({ p, body, usuario }) => RB.etiquetasImpressas(Number(p[0]), body, usuario!)],
   ["GET", "producao/:id", ({ p }) => ({ ...P.obter(Number(p[0])), historico: P.historico(Number(p[0])) })],
   ["POST", "producao/:id/lancar", ({ p, usuario }) => P.lancar(Number(p[0]), usuario!)],
   ["POST", "producao/:id/cancelar", ({ p, body, usuario }) => P.cancelar(Number(p[0]), body, usuario!)],
