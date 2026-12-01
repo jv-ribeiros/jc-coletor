@@ -258,7 +258,10 @@ body.coletor .inv .lfim { padding: 16px 12px 24px; }
 .fpal .fo .g { height: 100%; box-sizing: border-box; border: .7mm solid #000; display: grid; grid-template-rows: 47mm 33mm 33mm minmax(0, 1fr); }
 .fpal .fo.sv .g { grid-template-rows: 52mm 61mm minmax(0, 1fr); }
 .fpal .fo .g > div { min-width: 0; min-height: 0; overflow: hidden; display: flex; align-items: center; border-bottom: .5mm solid #000; }
+/* rótulo deitado, lendo de baixo para cima. sideways-lr gira sem transform (suspeita de a Brother DCP-L5652DN
+   dar erro com texto girado por transform); o vertical-rl + rotate fica só para navegador antigo que não conhece sideways-lr */
 .fpal .fo .lb { writing-mode: vertical-rl; transform: rotate(180deg); flex: none; width: 9mm; text-align: center; font-size: 10pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; line-height: 1; }
+@supports (writing-mode: sideways-lr) { .fpal .fo .lb { writing-mode: sideways-lr; transform: none; } }
 .fpal .fo .pr { padding: 2mm 4mm; }
 .fpal .fo .nm { width: 100%; max-height: 100%; font-size: 40pt; font-weight: 700; line-height: 1.04; text-transform: uppercase; overflow: hidden; }
 .fpal .fo .valor { flex: 1; min-width: 0; text-align: center; white-space: nowrap; font-size: 60pt; font-weight: 700; line-height: .86; letter-spacing: -.005em; font-variant-numeric: tabular-nums; overflow: hidden; }

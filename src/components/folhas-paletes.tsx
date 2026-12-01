@@ -236,5 +236,7 @@ function Ean13({ c }: { c: string }) {
   b += "01010";
   for (let k = 7; k <= 12; k++) b += inv(L[n[k]]);
   b += "101";
-  return <svg viewBox={`0 0 ${b.length} 10`} preserveAspectRatio="none" shapeRendering="crispEdges">{[...b].map((x, k) => (x === "1" ? <rect key={k} x={k} width={1} height={10} /> : null))}</svg>;
+  // um traço só com todas as barras (cada barra larga numa peça), em vez de ~60 retângulos: trabalho de impressão mais leve
+  const d = [...b.matchAll(/1+/g)].map((m) => `M${m.index} 0h${m[0].length}v10h-${m[0].length}z`).join("");
+  return <svg viewBox={`0 0 ${b.length} 10`} preserveAspectRatio="none" shapeRendering="crispEdges"><path d={d} /></svg>;
 }
