@@ -237,7 +237,7 @@ const rotas: [string, string, Handler][] = [
   ["POST", "conferencia", ({ body, usuario }) => CF.abrir(body, usuario!)],
   ["POST", "conferencia/:id/contar", ({ p, body, usuario }) => CF.contar(Number(p[0]), body, usuario!)],
   ["POST", "conferencia/:id/fechar", async ({ p, body, usuario }) => IM.aoConferir(await CF.fechar(Number(p[0]), usuario!, body.obs, body.volumes), usuario!)],
-  ["POST", "conferencia/adesivos", ({ body, usuario }) => { const ps = (Array.isArray(body.pedidos) ? body.pedidos : []).map(Number).filter(Boolean); if (!ps.length) throw new Erro("Informe o pedido."); return IM.imprimirAdesivos(ps.map((pedido: number) => ({ pedido, volumes: ps.length === 1 && Array.isArray(body.volumes) ? body.volumes : undefined })), usuario); }],
+  ["POST", "conferencia/adesivos", ({ body, usuario }) => { const ps = (Array.isArray(body.pedidos) ? body.pedidos : []).map(Number).filter(Boolean); if (!ps.length) throw new Erro("Informe o pedido."); return IM.imprimirAdesivos(ps.map((pedido: number) => ({ pedido, volumes: ps.length === 1 && Array.isArray(body.volumes) ? body.volumes : undefined, total: ps.length === 1 ? Number(body.total) || undefined : undefined })), usuario); }],
   ["POST", "conferencia/:id/encerrar", ({ p, body, usuario }) => CF.encerrar(Number(p[0]), usuario!, body.obs)],
   ["POST", "conferencia/:id/cancelar", ({ p, body, usuario }) => CF.cancelar(Number(p[0]), usuario!, body.obs)],
 

@@ -107,7 +107,7 @@ const COLUNAS = ["ALTER TABLE conferencias ADD COLUMN modo TEXT", "ALTER TABLE c
       "ALTER TABLE itens ADD COLUMN decisao TEXT", "ALTER TABLE inventarios ADD COLUMN data_prevista TEXT", "ALTER TABLE inventarios ADD COLUMN antecipar INTEGER DEFAULT 1", "ALTER TABLE inventarios ADD COLUMN responsavel TEXT",
       "ALTER TABLE inventarios ADD COLUMN obs TEXT", "ALTER TABLE inventarios ADD COLUMN etapa_inicial TEXT", "ALTER TABLE inventarios ADD COLUMN origem_inv INTEGER",
       "ALTER TABLE inventarios ADD COLUMN motivo_cancel TEXT", "ALTER TABLE inventarios ADD COLUMN etapa_cancel TEXT", "ALTER TABLE inventarios ADD COLUMN fixa_id INTEGER", "ALTER TABLE producoes ADD COLUMN validade TEXT",
-      "CREATE UNIQUE INDEX IF NOT EXISTS ux_fixa_pendente ON inventarios (fixa_id) WHERE etapa = 'PROGRAMADO' AND fixa_id IS NOT NULL", "ALTER TABLE xmls ADD COLUMN no_lieto TEXT"];
+      "CREATE UNIQUE INDEX IF NOT EXISTS ux_fixa_pendente ON inventarios (fixa_id) WHERE etapa = 'PROGRAMADO' AND fixa_id IS NOT NULL", "ALTER TABLE xmls ADD COLUMN no_lieto TEXT", "ALTER TABLE impressoras ADD COLUMN modelo TEXT"];
 
 const g = globalThis as unknown as { __invDb?: DatabaseSync; __invSchema?: string };
 export function db(): DatabaseSync {

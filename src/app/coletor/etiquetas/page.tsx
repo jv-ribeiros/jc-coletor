@@ -57,17 +57,19 @@ function Campo({ valor, mudar, dica, numerico }: { valor: string; mudar: (v: str
 // ---------- Volume ----------
 function Volume() {
   const [num, setNum] = useState(""), [p, setP] = useState<Row | null>(null), [erro, setErro] = useState(""), [oc, setOc] = useState(false);
-  const [esc, setEsc] = useState<number[] | null>(null), [r, setR] = useState<Row | null>(null);
+  const [esc, setEsc] = useState<number[] | null>(null), [r, setR] = useState<Row | null>(null), [tot, setTot] = useState(1);
   async function ver() {
     const n = Number(num.replace(/\D/g, "")); if (!n) return;
     setOc(true); setErro(""); setP(null); setR(null); setEsc(null);
-    try { setP(await api(`etiquetas/volume/${n}`)); } catch (e) { setErro((e as Error).message); } finally { setOc(false); }
+    try { const x = await api<Row>(`etiquetas/volume/${n}`); setP(x); setTot(Math.max(1, Number(x.volumes) || 1)); } catch (e) { setErro((e as Error).message); } finally { setOc(false); }
   }
   async function imprimir(volumes?: number[]) {
     setOc(true);
-    try { setR(await api("conferencia/adesivos", { pedidos: [p!.pedido], volumes })); setEsc(null); } catch (e) { setR({ ok: false, erro: (e as Error).message }); } finally { setOc(false); }
+    try { setR(await api("conferencia/adesivos", { pedidos: [p!.pedido], volumes, total })); setEsc(null); } catch (e) { setR({ ok: false, erro: (e as Error).message }); } finally { setOc(false); }
   }
-  const total = Math.max(1, Number(p?.volumes) || 0);
+  // a quantidade de volumes vem do Lieto (a da conferência), mas dá para trocar aqui: muda só o adesivo, o Lieto fica como está
+  const total = tot, doLieto = Number(p?.volumes) || 0;
+  const mudarTot = (n: number) => { setTot(Math.min(999, Math.max(1, n))); setEsc(null); setR(null); };
   return <>
     <form onSubmit={(e) => { e.preventDefault(); ver(); }} className="space-y-3">
       <Campo valor={num} mudar={(v) => { setNum(v.replace(/\D/g, "")); setP(null); setR(null); setErro(""); }} dica="Nº do pedido" numerico />
@@ -75,8 +77,15 @@ function Volume() {
     </form>
     {erro && <div className="aviso-a">{erro}</div>}
     {p && <>
-      <div className="im"><div><Printer /><div><b>{p.cliente}</b><small>{p.cidade} · {p.volumes ? `${p.volumes} ${p.volumes === 1 ? "volume" : "volumes"}` : "sem volumes no Lieto: sai 1/1"}</small></div></div>
+      <div className="im"><div><Printer /><div><b>{p.cliente}</b><small>{p.cidade} · {doLieto ? `${doLieto} ${doLieto === 1 ? "volume" : "volumes"} no Lieto` : "sem volumes no Lieto"}</small></div></div>
         <small>Sai na {p.impressora || "impressora do adesivo (escolha em Sistema › Impressoras)"}</small></div>
+      <div className="secao">Quantos volumes</div>
+      <div className="vs" style={{ gridTemplateColumns: "1fr 1.3fr 1fr" }}>
+        <button disabled={total <= 1} onClick={() => mudarTot(total - 1)} aria-label="Menos um">−</button>
+        <input className="text-center text-[26px] font-bold rounded-[18px] bg-white" inputMode="numeric" value={total} onFocus={(e) => e.target.select()} onChange={(e) => mudarTot(Number(e.target.value.replace(/\D/g, "")) || 1)} />
+        <button onClick={() => mudarTot(total + 1)} aria-label="Mais um">+</button>
+      </div>
+      {total !== doLieto && <small className="block px-1 text-[14px] text-[var(--color-muted)]">{doLieto ? `No Lieto são ${doLieto}.` : ""} Os adesivos saem de 1/{total} a {total}/{total}; o Lieto não muda.</small>}
       {r && (r.ok
         ? <div className="im sa"><div><Printer /><div><b>{r.n} {r.n === 1 ? "adesivo enviado" : "adesivos enviados"}</b><small>{r.impressora}</small></div></div></div>
         : <div className="im am"><div><TriangleAlert /><div><b>Os adesivos não saíram</b><small>{r.erro}</small></div></div></div>)}

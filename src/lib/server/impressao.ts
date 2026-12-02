@@ -12,9 +12,11 @@ import { execFile, spawn } from "node:child_process";
 import { db } from "./db";
 import { Erro, agora, evento, type Usuario } from "./comum";
 import { comConexao, consultar, num, txt } from "./fb";
+import { caber, caixa, texto, zs, type Adesivo, type Desenho, type Peca } from "./layouts/desenho";
+import { PADRAO, layoutPorId, resumo } from "./layouts";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-type Config = { nome: string; onde: "PC" | "REDE"; pc: string; fila: string; ip: string; porta: number; tipo: "ZPL" | "DRIVER" | "A4"; dpi: number; largura: number; altura: number };
+type Config = { nome: string; onde: "PC" | "REDE"; pc: string; fila: string; ip: string; porta: number; tipo: "ZPL" | "DRIVER" | "A4"; dpi: number; largura: number; altura: number; modelo: string };
 export type Impressora = Config & { id: number; ultimo_em: string | null; ultimo_ok: number | null; ultimo_msg: string | null };
 
 const servico = () => `${os.hostname()}\\${os.userInfo().username}`;
@@ -38,10 +40,11 @@ const gravarAdesivo = (v: { impressora: number | null; auto: boolean }) =>
 export function lista() {
   const imps = db().prepare("SELECT * FROM impressoras ORDER BY nome").all() as Impressora[], ad = adesivoCfg();
   return {
-    impressoras: imps.map((i) => ({ ...i, caminho: caminho(i) })),
+    impressoras: imps.map((i) => ({ ...i, caminho: caminho(i), modelo: layoutPorId(i.modelo).id })),
     adesivo: { ...ad, nome: imps.find((i) => i.id === ad.impressora)?.nome || null },
     recentes: db().prepare("SELECT em, nome, oque, n, ok, msg, usuario FROM impressoes ORDER BY id DESC LIMIT 8").all(),
     servico: servico(),
+    layouts: resumo(),
   };
 }
 
@@ -63,7 +66,8 @@ function validar(b: Row): Config {
   }
   const dpi = [203, 300, 600].includes(Number(b.dpi)) ? Number(b.dpi) : 203, largura = Number(b.largura) || 100, altura = Number(b.altura) || 62;
   if (tipo !== "A4" && (largura < 30 || largura > 120 || altura < 20 || altura > 200)) throw new Erro("Tamanho da etiqueta fora do normal (largura de 30 a 120 mm, altura de 20 a 200 mm).");
-  return { nome, onde, pc, fila, ip, porta, tipo, dpi, largura, altura };
+  const modelo = layoutPorId(String(b.modelo || PADRAO)).id;
+  return { nome, onde, pc, fila, ip, porta, tipo, dpi, largura, altura, modelo };
 }
 
 export async function salvar(b: Row, u: Usuario) {
@@ -74,11 +78,11 @@ export async function salvar(b: Row, u: Usuario) {
     if (r.erro) throw new Erro(r.erro);
     if (!r.filas!.some((f) => f.nome.toLowerCase() === v.fila.toLowerCase())) throw new Erro(`Não há impressora "${v.fila}" compartilhada em ${v.pc}. Clique em Procurar de novo.`);
   }
-  const campos = [v.nome, v.onde, v.pc, v.fila, v.ip, v.porta, v.tipo, v.dpi, v.largura, v.altura, u.nome, agora()];
+  const campos = [v.nome, v.onde, v.pc, v.fila, v.ip, v.porta, v.tipo, v.dpi, v.largura, v.altura, v.modelo, u.nome, agora()];
   let novo = id;
-  if (id) { lerImp(id); db().prepare("UPDATE impressoras SET nome=?, onde=?, pc=?, fila=?, ip=?, porta=?, tipo=?, dpi=?, largura=?, altura=?, por=?, em=? WHERE id = ?").run(...campos, id); }
+  if (id) { lerImp(id); db().prepare("UPDATE impressoras SET nome=?, onde=?, pc=?, fila=?, ip=?, porta=?, tipo=?, dpi=?, largura=?, altura=?, modelo=?, por=?, em=? WHERE id = ?").run(...campos, id); }
   else {
-    novo = Number(db().prepare("INSERT INTO impressoras (nome, onde, pc, fila, ip, porta, tipo, dpi, largura, altura, por, em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run(...campos).lastInsertRowid);
+    novo = Number(db().prepare("INSERT INTO impressoras (nome, onde, pc, fila, ip, porta, tipo, dpi, largura, altura, modelo, por, em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").run(...campos).lastInsertRowid);
     if (v.tipo !== "A4" && !adesivoCfg().impressora) gravarAdesivo({ impressora: novo, auto: adesivoCfg().auto }); // a 1ª de etiqueta já vira a do adesivo
   }
   evento("impressao", novo, u, id ? "ALTEROU IMPRESSORA" : "CADASTROU IMPRESSORA", `${v.nome} · ${caminho(v)}`);
@@ -162,18 +166,22 @@ if ($d.acao -eq 'procurar') {
 }
 $r | ConvertTo-Json -Compress -Depth 4
 `;
-function powershell(dados: Row, script = PS, ms = 40000): Promise<Row> {
+// stderr do PowerShell vem em CLIXML (progresso, erros): fica só o texto dos erros
+const semClixml = (s: string) => !/^#< CLIXML/.test(s.trim()) ? s.trim()
+  : [...s.matchAll(/<S S="Error">([^<]*)<\/S>/g)].map((m) => m[1].replace(/_x000D__x000A_/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")).join(" ").replace(/\s+/g, " ").trim();
+function powershell(dados: Row, script = PS, ms = 40000, demorou = "O Windows do servidor não respondeu a tempo."): Promise<Row> {
   if (process.platform !== "win32") return Promise.reject(new Erro("Impressora compartilhada só funciona com o servidor no Windows."));
   return new Promise((ok, falha) => {
-    const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true });
-    let out = "", err = "";
+    const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from("$ProgressPreference = 'SilentlyContinue'\n" + script, "utf16le").toString("base64")], { windowsHide: true });
+    let out = "", err = "", fim = false;
+    const acabar = (f: () => void) => { if (!fim) { fim = true; clearTimeout(t); f(); } };
     p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (err += d));
-    const t = setTimeout(() => p.kill(), ms);
-    p.on("error", (e) => { clearTimeout(t); falha(new Erro(`Não consegui abrir o PowerShell: ${e.message}`)); });
-    p.on("close", () => {
-      clearTimeout(t);
-      try { ok(JSON.parse(out.trim().split(/\r?\n/).pop() || "")); } catch { falha(new Erro(`O Windows não respondeu como esperado: ${(err || out).trim().slice(0, 300) || "sem resposta"}`)); }
-    });
+    // estourou o tempo: responde já (o Windows pode segurar o processo preso no spooler) e mata o PowerShell
+    const t = setTimeout(() => { acabar(() => falha(new Erro(demorou))); p.kill(); }, ms);
+    p.on("error", (e) => acabar(() => falha(new Erro(`Não consegui abrir o PowerShell: ${e.message}`))));
+    p.on("close", () => acabar(() => {
+      try { ok(JSON.parse(out.trim().split(/\r?\n/).pop() || "")); } catch { falha(new Erro(`O Windows não respondeu como esperado: ${(semClixml(err) || out.trim()).slice(0, 300) || "sem resposta"}`)); }
+    }));
     p.stdin.end(JSON.stringify(dados));
   });
 }
@@ -251,9 +259,17 @@ try {
       $g = $e.Graphics
       $g.PageUnit = [Drawing.GraphicsUnit]::Millimeter
       $g.TranslateTransform([single](-$e.PageSettings.HardMarginX * 0.254), [single](-$e.PageSettings.HardMarginY * 0.254))
+      $pw = $e.PageBounds.Width * 0.254; $ph = $e.PageBounds.Height * 0.254
+      $k = [Math]::Min(1, [Math]::Min($pw / $d.largura, $ph / $d.altura)); if ($k -lt 0.97) { $g.ScaleTransform([single]$k, [single]$k) }
       $g.TextRenderingHint = [Drawing.Text.TextRenderingHint]::SingleBitPerPixelGridFit
       foreach ($p in @($d.etiquetas[$script:n])) {
-        if ($p.k -eq 'r') {
+        if ($p.k -eq 'v') {
+          $st = $g.Save(); $g.TranslateTransform([single]($p.x + $p.w / 2), [single]($p.y + $p.h / 2)); $g.RotateTransform(-90)
+          $f = New-Object Drawing.Font($fam, [single]($p.t * 0.86), [Drawing.FontStyle]::Bold, [Drawing.GraphicsUnit]::Millimeter)
+          $sf = [Drawing.StringFormat]::GenericTypographic.Clone(); $sf.Alignment = [Drawing.StringAlignment]::Center; $sf.LineAlignment = [Drawing.StringAlignment]::Center; $sf.FormatFlags = [Drawing.StringFormatFlags]::NoWrap
+          $g.DrawString([string]$p.s, $f, [Drawing.Brushes]::Black, (New-Object Drawing.RectangleF([single](-$p.h / 2), [single](-$p.w / 2), [single]$p.h, [single]$p.w)), $sf)
+          $f.Dispose(); $sf.Dispose(); $g.Restore($st)
+        } elseif ($p.k -eq 'r') {
           if ($p.b * 2 -ge [Math]::Min($p.w, $p.h)) { $g.FillRectangle([Drawing.Brushes]::Black, [single]$p.x, [single]$p.y, [single]$p.w, [single]$p.h) }
           else { $pen = New-Object Drawing.Pen([Drawing.Color]::Black, [single]$p.b); $g.DrawRectangle($pen, [single]($p.x + $p.b / 2), [single]($p.y + $p.b / 2), [single]($p.w - $p.b), [single]($p.h - $p.b)); $pen.Dispose() }
         } else {
@@ -278,7 +294,8 @@ $r | ConvertTo-Json -Compress -Depth 4
 `;
 async function porDriver(i: Config, ds: Desenho[], nome: string) {
   if (!(await alcanca(i.pc, 445, 4000))) throw new Erro(`${i.pc} não respondeu. O computador da impressora está ligado e na rede?`);
-  const r = await powershell({ fila: caminho(i), nome, largura: i.largura, altura: i.altura, etiquetas: ds }, PS_DRIVER, 90000);
+  const r = await powershell({ fila: caminho(i), nome, largura: i.largura, altura: i.altura, etiquetas: ds }, PS_DRIVER, 60000,
+    `O Windows do servidor não conseguiu se ligar a ${caminho(i)} em 1 minuto. No servidor, abra \\\\${i.pc} no Explorer e dê dois cliques na impressora ${i.fila}: se o Windows disser "Não foi possível conectar-se à impressora", resolva isso primeiro (é do Windows, não do sistema).`);
   if (r.codigo === 1) throw new Erro(`O servidor não tem o driver de ${caminho(i)}. No servidor, entre com um administrador, abra \\\\${i.pc} no Explorer e dê dois cliques na impressora ${i.fila}: o Windows instala o driver. Depois teste de novo.`);
   if (r.codigo) throw new Erro(`O Windows não imprimiu em ${caminho(i)}: ${r.mensagem || "erro"}`);
 }
@@ -306,52 +323,16 @@ function registrar(i: Impressora | null, nome: string, oque: string, n: number, 
 }
 
 // ---------- desenho da etiqueta ----------
-// Em mm, uma lista de peças (texto e caixa). Vira ZPL para a Zebra, ou o driver do Windows desenha (Elgin, Argox, qualquer uma).
-type Peca = { k: "t"; x: number; y: number; h: number; w: number; s: string; l: number; al: "L" | "C"; inv: boolean } | { k: "r"; x: number; y: number; w: number; h: number; b: number; r: number };
-type Desenho = Peca[];
-const zs = (s: string) => s.replace(/[\^~\\]/g, " ").replace(/\s+/g, " ").trim();
-const LARG = 0.58; // largura média de uma letra da fonte 0, em alturas
-const texto = (x: number, y: number, h: number, larg: number, s: string, linhas = 1, al: "L" | "C" = "L", inverso = false): Peca => ({ k: "t", x, y, h, w: larg, s, l: linhas, al, inv: inverso });
-// b = espessura da borda; b do tamanho da caixa = caixa cheia (preta). r = canto arredondado (0 a 8, como no ZPL)
-const caixa = (x: number, y: number, w: number, h: number, b: number, r = 1): Peca => ({ k: "r", x, y, w, h, b, r });
-// a maior letra que cabe; se nem a menor couber, corta
-function caber(s: string, larg: number, alturas: number[], linhas: number) {
-  const h = alturas.find((a) => s.length * LARG * a <= larg * linhas) ?? alturas[alturas.length - 1];
-  return { h, s: s.slice(0, Math.floor((larg * linhas) / (LARG * h))) };
-}
-// ZPL: mm convertidos para pontos pela resolução; fonte 0 (a escalável que toda Zebra tem), ^CI28 = UTF-8
+// As peças (texto, texto deitado, caixa) e os layouts prontos por empresa ficam em layouts/. Aqui elas viram ZPL ou vão pelo driver.
+// ZPL: mm convertidos para pontos pela resolução; fonte 0 (a escalável que toda Zebra tem), ^CI28 = UTF-8; ^A0B = deitado, lendo de baixo para cima
 function zpl(i: Config, ds: Desenho[]) {
   const d = (mm: number) => Math.max(1, Math.round((mm * i.dpi) / 25.4));
-  return ds.map((pecas) => `^XA^CI28^PW${d(i.largura)}^LL${d(i.altura)}^LH0,0${pecas.map((p) => p.k === "r"
-    ? `^FO${d(p.x)},${d(p.y)}^GB${d(p.w)},${d(p.h)},${d(p.b)},B,${p.r}^FS`
-    : `^FO${d(p.x)},${d(p.y)}${p.inv ? "^FR" : ""}^A0N,${d(p.h)},${d(p.h)}^FB${d(p.w)},${p.l},0,${p.al},0^FD${p.s}^FS`).join("")}^XZ\n`).join("");
+  const peca = (p: Peca) => p.k === "r" ? `^FO${d(p.x)},${d(p.y)}^GB${d(p.w)},${d(p.h)},${d(p.b)},B,${p.r}^FS`
+    : p.k === "v" ? `^FO${d(p.x + (p.w - p.t) / 2)},${d(p.y)}^A0B,${d(p.t)},${d(p.t)}^FB${d(p.h)},1,0,C,0^FD${p.s}^FS`
+    : `^FO${d(p.x)},${d(p.y)}${p.inv ? "^FR" : ""}^A0N,${d(p.h)},${d(p.h)}^FB${d(p.w)},${p.l},0,${p.al},0^FD${p.s}^FS`;
+  return ds.map((pecas) => `^XA^CI28^PW${d(i.largura)}^LL${d(i.altura)}^LH0,0${pecas.map(peca).join("")}^XZ\n`).join("");
 }
-
-type Adesivo = { pedido: number; volumes: number; empresa: string; razao: string; cidadeEmp: string; cliente: string; endereco: string; cidade: string };
-// o desenho da foto: cabeçalho da empresa numa caixa, cliente, endereço, documento, o volume em branco na caixa preta e a cidade grande
-function adesivo(i: Config, a: Adesivo, vol: number, total: number): Desenho {
-  const L = i.largura, A = i.altura, m = 2.5, w = L - 2 * m, z: Desenho = [];
-  z.push(caixa(m, m, w, 15, 0.5));
-  const e = caber(zs(a.empresa).toUpperCase(), w - 4, [4.6, 4, 3.4], 1);
-  z.push(texto(m + 2, m + 2, e.h, w - 4, e.s));
-  z.push(texto(m + 2, m + 7.6, 2.6, w - 4, caber(zs(a.razao).toUpperCase(), w - 4, [2.6], 1).s));
-  z.push(texto(m + 2, m + 11, 2.6, w - 4, caber(zs(a.cidadeEmp).toUpperCase(), w - 4, [2.6], 1).s));
-  let y = m + 16.2;
-  z.push(texto(m, y, 2.3, w, "CLIENTE")); y += 2.8;
-  const c1 = a.cliente.length * LARG * 3.9 <= w ? { h: 3.9, s: a.cliente, l: 1 } : { ...caber(a.cliente, w, [3.3, 3], 2), l: 2 };
-  z.push(texto(m, y, c1.h, w, c1.s, c1.l)); y += c1.l * c1.h * 1.05 + 0.8;
-  z.push(texto(m, y, 2.3, w, "ENDEREÇO")); y += 2.8;
-  const e1 = a.endereco.length * LARG * 3.2 <= w ? { h: 3.2, s: a.endereco, l: 1 } : { ...caber(a.endereco, w, [2.7, 2.4], 2), l: 2 };
-  z.push(texto(m, y, e1.h, w, e1.s, e1.l));
-  const cid = caber(a.cidade, w, [5.8, 5, 4.4, 3.8], 1), yc = A - m - cid.h;
-  z.push(texto(m, yc, cid.h, w, cid.s));
-  const bh = 15, bw = 30, by = yc - 1 - bh, vs = `${vol}/${total}`, v = caber(vs, bw - 2, [12, 10, 8.5, 7, 6], 1);
-  z.push(caixa(L - m - bw, by, bw, bh, bh));
-  z.push(texto(L - m - bw, by + (bh - v.h) / 2 + v.h * 0.1, v.h, bw, vs, 1, "C", true));
-  z.push(texto(m, by + bh - 8.6 - 2.8, 2.3, w - bw - 2, "DOCUMENTO"));
-  z.push(texto(m, by + bh - 8.6, 8.6, w - bw - 2, String(a.pedido)));
-  return z;
-}
+const adesivo = (i: Config, a: Adesivo, vol: number, total: number) => layoutPorId(i.modelo).desenhar(a, vol, total, i.largura, i.altura);
 function teste_(i: Config): Desenho {
   const meio = i.altura / 2, quando = agora().slice(0, 16).split(" ").map((x, k) => (k ? x : `${x.slice(8, 10)}/${x.slice(5, 7)}`)).join(" ");
   return [caixa(1, 1, i.largura - 2, i.altura - 2, 0.8, 0),
@@ -362,14 +343,14 @@ function teste_(i: Config): Desenho {
 
 async function dados(pedidos: number[]) {
   return comConexao(async (c) => {
-    const l = await consultar(c, `select a.numdoc, a.qntvol, b.nomcli, b.endcli, b.numcli, b.comcli, b.baicli, b.cidcli, b.endent, b.nument, b.coment, b.baient, b.cident,
-      e.nomfan, e.nomemp, e.cidemp, e.estemp from pedidos1 a left join clientes b on b.codcli = a.codcli left join empresas e on e.codemp = a.codemp where a.numdoc in (${pedidos.map(Number).filter(Boolean).join(",") || "0"})`);
+    const l = await consultar(c, `select a.numdoc, a.qntvol, b.nomcli, b.endcli, b.numcli, b.comcli, b.baicli, b.cidcli, b.endent, b.nument, b.coment, b.baient, b.cident, b.nomfan fancli,
+      a.codemp, e.nomfan, e.nomemp, e.cidemp, e.estemp from pedidos1 a left join clientes b on b.codcli = a.codcli left join empresas e on e.codemp = a.codemp where a.numdoc in (${pedidos.map(Number).filter(Boolean).join(",") || "0"})`);
     return new Map(l.map((x) => {
       const ent = !!txt(x.ENDENT), p = ent ? ["ENDENT", "NUMENT", "COMENT", "BAIENT"] : ["ENDCLI", "NUMCLI", "COMCLI", "BAICLI"];
       // o pedaço vazio some: "RUA X, 55 - CENTRO", sem o ", -"
       const endereco = [[txt(x[p[0]]), txt(x[p[1]]), txt(x[p[2]])].filter(Boolean).join(", "), txt(x[p[3]])].filter(Boolean).join(" - ");
-      const a: Adesivo = { pedido: num(x.NUMDOC), volumes: num(x.QNTVOL), empresa: txt(x.NOMFAN) || txt(x.NOMEMP), razao: txt(x.NOMEMP), cidadeEmp: [txt(x.CIDEMP), txt(x.ESTEMP)].filter(Boolean).join(" - "),
-        cliente: zs(txt(x.NOMCLI)).toUpperCase(), endereco: zs(endereco).toUpperCase(), cidade: zs((ent && txt(x.CIDENT)) || txt(x.CIDCLI)).toUpperCase() };
+      const a: Adesivo = { pedido: num(x.NUMDOC), volumes: num(x.QNTVOL), codemp: num(x.CODEMP), empresa: txt(x.NOMFAN) || txt(x.NOMEMP), razao: txt(x.NOMEMP), cidadeEmp: [txt(x.CIDEMP), txt(x.ESTEMP)].filter(Boolean).join(" - "),
+        cliente: zs(txt(x.NOMCLI)).toUpperCase(), fantasia: zs(txt(x.FANCLI) || txt(x.NOMCLI)).toUpperCase(), endereco: zs(endereco).toUpperCase(), cidade: zs((ent && txt(x.CIDENT)) || txt(x.CIDCLI)).toUpperCase() };
       return [a.pedido, a];
     }));
   });
@@ -397,7 +378,8 @@ export async function teste(b: Row, u: Usuario) {
 }
 
 // adesivos de um ou mais pedidos (todos os volumes, ou só os escolhidos quando é um pedido só). Falha volta como resposta, não como erro.
-export async function imprimirAdesivos(lista: { pedido: number; volumes?: number[] }[], u: Usuario | null) {
+// total: quantos volumes sai no adesivo (trocado no coletor); sem ele, o da conferência no Lieto. O Lieto não muda.
+export async function imprimirAdesivos(lista: { pedido: number; volumes?: number[]; total?: number }[], u: Usuario | null) {
   const cfg = adesivoCfg();
   if (!cfg.impressora) throw new Erro("Nenhuma impressora escolhida para o adesivo. Escolha em Sistema › Impressoras.");
   const i = lerImp(cfg.impressora), ds = await dados(lista.map((x) => x.pedido));
@@ -406,7 +388,7 @@ export async function imprimirAdesivos(lista: { pedido: number; volumes?: number
   for (const x of lista) {
     const a = ds.get(Number(x.pedido));
     if (!a) throw new Erro(`Pedido ${x.pedido} não encontrado.`, 404);
-    const total = Math.max(1, a.volumes), vs = (x.volumes?.length ? x.volumes.map(Number) : Array.from({ length: total }, (_, k) => k + 1)).filter((v) => v >= 1 && v <= total);
+    const total = Math.min(999, Math.max(1, Math.trunc(Number(x.total)) || a.volumes)), vs = (x.volumes?.length ? x.volumes.map(Number) : Array.from({ length: total }, (_, k) => k + 1)).filter((v) => v >= 1 && v <= total);
     for (const v of vs) z.push(adesivo(i, a, v, total));
     n += vs.length; por.push({ pedido: a.pedido, n: vs.length, total });
   }
