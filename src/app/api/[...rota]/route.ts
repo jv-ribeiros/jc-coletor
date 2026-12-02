@@ -254,7 +254,7 @@ const rotas: [string, string, Handler][] = [
   ["GET", "sistema/impressoras/procurar", ({ q, usuario }) => { exigirAdmin(usuario); return IM.procurar(q.get("pc")); }],
   ["POST", "sistema/impressoras/acesso", ({ body, usuario }) => { exigirAdmin(usuario); return IM.acesso(body, usuario!); }],
   ["POST", "sistema/impressoras/teste", ({ body, usuario }) => { exigirAdmin(usuario); return IM.teste(body, usuario!); }],
-  ["POST", "sistema/impressoras/adesivo", ({ body, usuario }) => { exigirAdmin(usuario); return IM.salvarAdesivo(body, usuario!); }],
+  ["POST", "sistema/impressoras/funcoes", ({ body, usuario }) => { exigirAdmin(usuario); return IM.salvarFuncoes(body, usuario!); }],
   ["POST", "sistema/recebimento", ({ body, usuario }) => { exigirAdmin(usuario); return RB.salvarOpcoes(body, usuario!); }],
   ["GET", "recebimento/:id", ({ p }) => RB.obter(Number(p[0]))],
   ["GET", "recebimento/:id/gestao", ({ p }) => RB.gestao(Number(p[0]))],
@@ -281,6 +281,8 @@ const rotas: [string, string, Handler][] = [
   ["POST", "producao/:id/paletes", ({ p, body, usuario }) => P.imprimirPaletes(Number(p[0]), body, usuario!)],
   // Coletor › Etiquetas: volume (adesivo na Zebra), produção e recebimento (meia A4 pelo coletor)
   ["GET", "etiquetas/volume/:pedido", ({ p }) => IM.previaAdesivo(Number(p[0]))],
+  ["GET", "etiquetas/config", () => IM.configEtiquetas()],
+  ["POST", "etiquetas/paletes", ({ body, usuario }) => IM.imprimirPaletes(body, usuario!)],
   ["GET", "etiquetas/producoes", ({ q }) => P.paraEtiquetas(q.get("q") || "")],
   ["GET", "etiquetas/recebimentos", ({ q }) => RB.paraEtiquetas(q.get("q") || "")],
   ["GET", "etiquetas/recebimento/:id", ({ p }) => RB.etiquetas(Number(p[0]))],

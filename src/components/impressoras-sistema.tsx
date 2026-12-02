@@ -1,15 +1,14 @@
 "use client";
-// Sistema › Impressoras (design/pages/impressoras_v1.html). Onde cada impressora está (no USB de um PC, compartilhada no Windows dele,
-// ou na rede com IP), qual faz o adesivo de volume, e o teste. A senha de um PC vai para o cofre do Windows do servidor, nunca para o banco.
+// Sistema › Impressoras (design/pages/impressoras_v1.html, impressoras_v4.html). Onde cada impressora está (no USB de um PC, compartilhada
+// no Windows dele, ou na rede com IP), o que sai em cada uma (função → impressora + layout da pasta) e o teste.
+// A senha de um PC vai para o cofre do Windows do servidor, nunca para o banco.
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, Field, Modal, cx, inputCls, useConfirm, useToast } from "@/components/ui";
 import { api, type Row } from "@/lib/client";
 
-type Form = { id?: number; nome: string; onde: "PC" | "REDE"; pc: string; fila: string; ip: string; porta: string; tipo: "ZPL" | "DRIVER" | "A4"; dpi: string; largura: string; altura: string; modelo: string };
-// nome do layout na tabela (o servidor já devolve o id certo de cada impressora)
-const nomeLayout = (ls: Row[] = [], id?: string) => { const l = ls.find((x) => x.id === id) || ls[0]; return l ? `empresa ${l.empresas.join("/")} · ${l.nome.toLowerCase()}` : ""; };
-const TIPO: Record<Form["tipo"], string> = { ZPL: "Etiqueta Zebra", DRIVER: "Etiqueta pelo driver", A4: "Folha A4" };
-const VAZIO: Form = { nome: "", onde: "PC", pc: "", fila: "", ip: "", porta: "9100", tipo: "ZPL", dpi: "203", largura: "100", altura: "62", modelo: "" };
+type Form = { id?: number; nome: string; onde: "PC" | "REDE"; pc: string; fila: string; ip: string; porta: string; tipo: "ZPL" | "EPL" | "DRIVER" | "A4"; dpi: string; largura: string; altura: string };
+const TIPO: Record<Form["tipo"], string> = { ZPL: "Etiqueta Zebra (ZPL)", EPL: "Etiqueta EPL / PPLB", DRIVER: "Etiqueta pelo driver", A4: "Folha A4" };
+const VAZIO: Form = { nome: "", onde: "PC", pc: "", fila: "", ip: "", porta: "9100", tipo: "ZPL", dpi: "203", largura: "100", altura: "62" };
 const quando = (s?: string | null) => {
   if (!s) return "";
   const hoje = new Date().toLocaleDateString("sv-SE");
@@ -17,11 +16,13 @@ const quando = (s?: string | null) => {
 };
 const tag = (cls: string, t: string) => <span className={cx("inline-flex rounded-md px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset", cls)}>{t}</span>;
 const OK = "bg-emerald-50 text-emerald-800 ring-emerald-200", ER = "bg-rose-50 text-rose-800 ring-rose-200", CZ = "bg-slate-100 text-slate-700 ring-slate-200";
+type Fn = { impressora: string; layout: string; auto: boolean };
 
 export function ImpressorasSistema({ admin }: { admin: boolean }) {
   const [d, setD] = useState<Row | null>(null), [erro, setErro] = useState(""), [f, setF] = useState<Form | null>(null), [testando, setTestando] = useState(0);
-  const [ad, setAd] = useState<{ impressora: string; auto: boolean }>({ impressora: "", auto: true }), [ped, setPed] = useState(""), [oc, setOc] = useState(""), toast = useToast();
-  const por = useCallback((r: Row) => { setD(r); setAd({ impressora: r.adesivo.impressora ? String(r.adesivo.impressora) : "", auto: r.adesivo.auto }); }, []);
+  const [fn, setFn] = useState<Record<string, Fn>>({}), [ped, setPed] = useState(""), [oc, setOc] = useState(""), toast = useToast();
+  const dasFuncoes = (r: Row) => Object.fromEntries((r.funcoes as Row[]).map((x) => [x.id, { impressora: x.impressora ? String(x.impressora) : "", layout: x.layout || "", auto: x.auto }]));
+  const por = useCallback((r: Row) => { setD(r); setFn(dasFuncoes(r)); }, []);
   const ler = useCallback(() => api("sistema/impressoras").then(por).catch((e) => setErro((e as Error).message)), [por]);
   useEffect(() => { ler(); }, [ler]);
 
@@ -30,16 +31,20 @@ export function ImpressorasSistema({ admin }: { admin: boolean }) {
     try { const r = await api<Row>("sistema/impressoras/teste", { id: i.id }); toast(r.ok ? r.msg : r.erro, r.ok ? undefined : "erro"); await ler(); }
     catch (e) { toast((e as Error).message, "erro"); } finally { setTestando(0); }
   }
-  async function salvarAdesivo() {
-    setOc("ad"); try { por(await api("sistema/impressoras/adesivo", { impressora: Number(ad.impressora) || null, auto: ad.auto })); toast("Adesivo de volume salvo."); }
+  async function salvarFuncoes() {
+    setOc("fn");
+    try { por(await api("sistema/impressoras/funcoes", { funcoes: Object.fromEntries(Object.entries(fn).map(([k, v]) => [k, { impressora: Number(v.impressora) || null, layout: v.layout || null, auto: v.auto }])) })); toast("Salvo."); }
     catch (e) { toast((e as Error).message, "erro"); } finally { setOc(""); }
   }
   async function imprimirPedido() {
     setOc("ped");
-    try { const r = await api<Row>("conferencia/adesivos", { pedidos: [Number(ped)] }); toast(r.ok ? `${r.n} adesivo(s) do pedido ${ped} enviados para ${r.impressora}.` : `Não saiu: ${r.erro}`, r.ok ? undefined : "erro"); await ler(); }
+    try { const r = await api<Row>("conferencia/adesivos", { pedidos: [Number(ped)] }); toast(r.ok ? `${r.n} adesivo(s) do pedido ${ped} enviados para ${r.impressora} em ${r.segundos} s.` : `Não saiu: ${r.erro}`, r.ok ? undefined : "erro"); await ler(); }
     catch (e) { toast((e as Error).message, "erro"); } finally { setOc(""); }
   }
-  const zebras = (d?.impressoras || []).filter((i: Row) => i.tipo !== "A4"), mudouAd = !!d && (String(d.adesivo.impressora || "") !== ad.impressora || d.adesivo.auto !== ad.auto);
+  const etiquetas = (d?.impressoras || []).filter((i: Row) => i.tipo !== "A4");
+  const mudouFn = !!d && JSON.stringify(fn) !== JSON.stringify(dasFuncoes(d));
+  const usos = (id: number) => (d?.funcoes as Row[] | undefined)?.filter((x) => x.impressora === id).map((x) => x.nome.toLowerCase()) || [];
+  const volume = (d?.funcoes as Row[] | undefined)?.find((x) => x.id === "volume");
 
   return (
     <Card className="mt-4 p-5">
@@ -54,28 +59,40 @@ export function ImpressorasSistema({ admin }: { admin: boolean }) {
           : <div className="mt-3 overflow-x-auto"><table className="w-full text-sm">
             <thead><tr className="border-b border-line text-left text-[12px] text-muted"><th className="py-2 pr-3 font-medium">Impressora</th><th className="py-2 pr-3 font-medium">Onde está</th><th className="py-2 pr-3 font-medium">Tipo</th><th className="py-2 pr-3 font-medium">Situação</th><th /></tr></thead>
             <tbody>{d.impressoras.map((i: Row) => <tr key={i.id} className="border-b border-line align-top">
-              <td className="py-2.5 pr-3 font-semibold">{i.nome}{d.adesivo.impressora === i.id && <span className="block text-[12px] font-normal text-muted">faz o adesivo de volume</span>}</td>
+              <td className="py-2.5 pr-3 font-semibold">{i.nome}{usos(i.id).length > 0 && <span className="block text-[12px] font-normal text-muted">{usos(i.id).join(" · ")}</span>}</td>
               <td className="py-2.5 pr-3">{i.onde === "PC" ? <>No USB do computador <b>{i.pc}</b></> : <>Na rede, IP <b>{i.ip}</b></>}<span className="block text-[12px] text-muted">{i.onde === "PC" ? i.caminho : `porta ${i.porta}`}</span></td>
-              <td className="py-2.5 pr-3">{TIPO[i.tipo as Form["tipo"]] || i.tipo}<span className="block text-[12px] text-muted">{i.tipo === "ZPL" ? `${i.dpi} dpi · ${i.largura} × ${i.altura} mm` : i.tipo === "DRIVER" ? `${i.largura} × ${i.altura} mm` : "ainda não imprime nada"}{i.tipo !== "A4" && ` · ${nomeLayout(d.layouts, i.modelo)}`}</span></td>
+              <td className="py-2.5 pr-3">{TIPO[i.tipo as Form["tipo"]] || i.tipo}<span className="block text-[12px] text-muted">{i.tipo === "A4" ? "ainda não imprime nada" : i.tipo === "DRIVER" ? "pelo Windows (mais lento)" : `${i.dpi} dpi`}</span></td>
               <td className="py-2.5 pr-3">{i.ultimo_em ? tag(i.ultimo_ok ? OK : ER, i.ultimo_ok ? (i.tipo !== "A4" ? "Imprimiu" : "Respondeu") : "Falhou") : tag(CZ, "Sem teste")}
                 {i.ultimo_em && <span className="block max-w-[280px] text-[12px] text-muted">{quando(i.ultimo_em)} · {i.ultimo_msg}</span>}</td>
               <td className="whitespace-nowrap py-2 text-right">{admin && <><Button size="sm" variant="secondary" loading={testando === i.id} onClick={() => testar(i)}>{i.tipo !== "A4" ? "Imprimir teste" : "Testar conexão"}</Button>{" "}
-                <Button size="sm" variant="secondary" onClick={() => setF({ id: i.id, nome: i.nome, onde: i.onde, pc: i.pc || "", fila: i.fila || "", ip: i.ip || "", porta: String(i.porta || 9100), tipo: i.tipo, dpi: String(i.dpi || 203), largura: String(i.largura || 100), altura: String(i.altura || 62), modelo: i.modelo || "" })}>Editar</Button></>}</td>
+                <Button size="sm" variant="secondary" onClick={() => setF({ id: i.id, nome: i.nome, onde: i.onde, pc: i.pc || "", fila: i.fila || "", ip: i.ip || "", porta: String(i.porta || 9100), tipo: i.tipo, dpi: String(i.dpi || 203), largura: String(i.largura || 100), altura: String(i.altura || 62) })}>Editar</Button></>}</td>
             </tr>)}</tbody></table></div>}
 
-        <h3 className="mt-5 text-sm font-semibold">Adesivo de volume <span className="font-normal text-muted">· um por volume, no fim da conferência</span></h3>
-        <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
-          <select className={inputCls + " !w-64"} disabled={!admin} value={ad.impressora} onChange={(e) => setAd((x) => ({ ...x, impressora: e.target.value }))}>
-            <option value="">Nenhuma (não imprime)</option>{zebras.map((i: Row) => <option key={i.id} value={i.id}>{i.nome}</option>)}</select>
-          <label className="flex items-center gap-2"><input type="checkbox" disabled={!admin} checked={ad.auto} onChange={(e) => setAd((x) => ({ ...x, auto: e.target.checked }))} />Imprimir sozinho ao concluir os volumes</label>
-          {admin && <Button size="sm" disabled={!mudouAd} loading={oc === "ad"} onClick={salvarAdesivo}>Salvar</Button>}
-        </div>
-        {!zebras.length && <p className="mt-1 text-[12.5px] text-muted">Cadastre a Zebra acima para escolher aqui.</p>}
-        {admin && d.adesivo.impressora && <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+        {/* cada função escolhe a impressora e o layout (os .html da pasta layouts do servidor, um por empresa) */}
+        <h3 className="mt-5 text-sm font-semibold">O que sai em cada uma</h3>
+        <p className="text-[12.5px] text-muted">Os layouts são os arquivos da pasta <b>{d.pastaLayouts}</b>, um por empresa (142, 180, 181…). Trocar um arquivo vale na hora, sem atualizar o sistema.</p>
+        <div className="mt-2 grid gap-2">{(d.funcoes as Row[]).map((x) => {
+          const v = fn[x.id] || { impressora: "", layout: "", auto: true }, ls = (d.layouts as Row[]).filter((l) => l.funcao === x.layout);
+          const muda = (p: Partial<Fn>) => setFn((a) => ({ ...a, [x.id]: { ...v, ...p } }));
+          return <div key={x.id} className="grid items-center gap-x-3 gap-y-1.5 rounded-lg border border-line p-3 text-sm md:grid-cols-[230px_200px_1fr]">
+            <div><b>{x.nome}</b><span className="block text-[12px] text-muted">{x.dica}</span></div>
+            <select className={inputCls} disabled={!admin} value={v.impressora} onChange={(e) => muda({ impressora: e.target.value })}>
+              <option value="">{x.id === "volume" ? "Nenhuma (não imprime)" : "Nenhuma (folha A4 pelo coletor)"}</option>{etiquetas.map((i: Row) => <option key={i.id} value={i.id}>{i.nome}</option>)}</select>
+            <div className="flex flex-wrap items-center gap-3">
+              <select className={inputCls + " !w-auto min-w-[260px]"} disabled={!admin || !ls.length} value={v.layout || ls[0]?.id || ""} onChange={(e) => muda({ layout: e.target.value })}>
+                {!ls.length && <option value="">Nenhum layout na pasta</option>}
+                {ls.map((l) => <option key={l.id} value={l.id}>Empresa {l.pasta} · {l.nome} · {l.largura} × {l.altura} mm</option>)}</select>
+              {x.id === "volume" && <label className="flex items-center gap-2"><input type="checkbox" disabled={!admin} checked={v.auto} onChange={(e) => muda({ auto: e.target.checked })} />Imprimir sozinho ao concluir os volumes</label>}
+            </div>
+          </div>;
+        })}</div>
+        {admin && <div className="mt-2"><Button size="sm" disabled={!mudouFn} loading={oc === "fn"} onClick={salvarFuncoes}>Salvar</Button></div>}
+        {!etiquetas.length && <p className="mt-1 text-[12.5px] text-muted">Cadastre a impressora de etiqueta acima para escolher aqui.</p>}
+        {admin && volume?.impressora && <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
           <span>Imprimir os adesivos de um pedido:</span>
           <input className={inputCls + " !w-32"} inputMode="numeric" placeholder="nº do pedido" value={ped} onChange={(e) => setPed(e.target.value.replace(/\D/g, ""))} />
           <Button size="sm" variant="secondary" disabled={!ped} loading={oc === "ped"} onClick={imprimirPedido}>Imprimir</Button>
-          <span className="text-[12.5px] text-muted">sai na {d.adesivo.nome}, com os volumes do pedido (1/N … N/N)</span>
+          <span className="text-[12.5px] text-muted">sai com o layout do adesivo de volume, com os volumes do pedido (1/N … N/N)</span>
         </div>}
 
         {d.recentes.length > 0 && <>
@@ -86,12 +103,12 @@ export function ImpressorasSistema({ admin }: { admin: boolean }) {
         </>}
         {!admin && <p className="mt-3 text-sm text-muted">Só o administrador altera.</p>}
       </>}
-      {f && <Editor inicial={f} servico={d?.servico || ""} layouts={d?.layouts || []} fechar={() => setF(null)} salvo={(r) => { por(r); setF(null); }} />}
+      {f && <Editor inicial={f} servico={d?.servico || ""} fechar={() => setF(null)} salvo={(r) => { por(r); setF(null); }} />}
     </Card>
   );
 }
 
-function Editor({ inicial, servico, layouts, fechar, salvo }: { inicial: Form; servico: string; layouts: Row[]; fechar: () => void; salvo: (r: Row) => void }) {
+function Editor({ inicial, servico, fechar, salvo }: { inicial: Form; servico: string; fechar: () => void; salvo: (r: Row) => void }) {
   const [f, setF] = useState<Form>(inicial), [filas, setFilas] = useState<Row[] | null>(null), [senha, setSenha] = useState<{ usuario: string; senha: string } | null>(null);
   const [msg, setMsg] = useState<{ t: string; k: "ok" | "er" | "am" } | null>(null), [oc, setOc] = useState(""), toast = useToast(), { confirmar, dialogo } = useConfirm();
   const m = (p: Partial<Form>) => { setF((x) => ({ ...x, ...p })); setMsg(null); };
@@ -165,17 +182,16 @@ function Editor({ inicial, servico, layouts, fechar, salvo }: { inicial: Form; s
         </> : <div className="grid grid-cols-[1fr_110px] gap-3">
           <Field label="IP" hint="O IP precisa ser fixo, no roteador ou na impressora. Se ele mudar, a impressão para."><input className={inputCls} value={f.ip} placeholder="ex.: 192.168.0.40" onChange={(e) => m({ ip: e.target.value })} /></Field>
           <Field label="Porta"><input className={inputCls} inputMode="numeric" value={f.porta} onChange={(e) => m({ porta: e.target.value.replace(/\D/g, "") })} /></Field></div>}
-        <div><span className="mb-1.5 block text-[13px] font-medium">O que ela imprime</span><div className="grid grid-cols-3 gap-2">
+        <div><span className="mb-1.5 block text-[13px] font-medium">O que ela imprime</span><div className="grid grid-cols-2 gap-2">
           {opcao(f.tipo === "ZPL", "Etiqueta Zebra (ZPL)", "ZD220, ZD230, GC420 e outras Zebra", () => m({ tipo: "ZPL" }))}
-          {f.onde === "PC" && opcao(f.tipo === "DRIVER", "Etiqueta pelo driver", "Elgin, Argox ou outra: o Windows desenha a etiqueta", () => m({ tipo: "DRIVER" }))}
+          {/* Elgin L42 Pro e Argox falam EPL/PPLB: a etiqueta vai pronta, sem driver (testado na Elgin em 02/12/2026) */}
+          {opcao(f.tipo === "EPL", "Etiqueta EPL / PPLB", "Elgin L42 Pro, Argox: vai direto, sem driver", () => m({ tipo: "EPL" }))}
+          {f.onde === "PC" && opcao(f.tipo === "DRIVER", "Etiqueta pelo driver", "Outra marca: o Windows do servidor desenha (mais lento)", () => m({ tipo: "DRIVER" }))}
           {opcao(f.tipo === "A4", "Folha A4", "laser ou jato de tinta (ainda não imprime nada)", () => m({ tipo: "A4" }))}</div></div>
         {f.tipo !== "A4" && <div className="grid grid-cols-[1fr_auto] gap-3">
-          {f.tipo === "ZPL" ? <Field label="Resolução"><select className={inputCls} value={f.dpi} onChange={(e) => m({ dpi: e.target.value })}><option value="203">203 dpi (a ZD220 é 203)</option><option value="300">300 dpi</option><option value="600">600 dpi</option></select></Field>
+          {f.tipo !== "DRIVER" ? <Field label="Resolução"><select className={inputCls} value={f.dpi} onChange={(e) => m({ dpi: e.target.value })}><option value="203">203 dpi (ZD220 e Elgin L42 Pro)</option><option value="300">300 dpi</option><option value="600">600 dpi</option></select></Field>
             : <p className="self-end text-[12.5px] text-muted">O servidor precisa do driver desta impressora: no servidor, abra \\{f.pc.trim().toUpperCase() || "PC"} e dê dois cliques nela.</p>}
-          <Field label="Tamanho da etiqueta (mm)"><div className="flex items-center gap-2"><input className={inputCls + " !w-20"} inputMode="decimal" value={f.largura} onChange={(e) => m({ largura: e.target.value.replace(",", ".") })} />×<input className={inputCls + " !w-20"} inputMode="decimal" value={f.altura} onChange={(e) => m({ altura: e.target.value.replace(",", ".") })} /></div></Field></div>}
-        {f.tipo !== "A4" && layouts.length > 0 && <div><span className="mb-1.5 block text-[13px] font-medium">Layout do adesivo de volume <span className="font-normal text-muted">· os prontos, por empresa</span></span><div className="grid grid-cols-2 gap-2">
-          {/* escolher o layout já põe o tamanho dele na etiqueta */}
-          {layouts.map((l) => opcao((f.modelo || layouts[0].id) === l.id, `Empresa ${l.empresas.join(" / ")} · ${l.nome}`, `${l.largura} × ${l.altura} mm · ${l.descricao}`, () => m({ modelo: l.id, largura: String(l.largura), altura: String(l.altura) })))}</div></div>}
+          <Field label="Tamanho da etiqueta de teste (mm)"><div className="flex items-center gap-2"><input className={inputCls + " !w-20"} inputMode="decimal" value={f.largura} onChange={(e) => m({ largura: e.target.value.replace(",", ".") })} />×<input className={inputCls + " !w-20"} inputMode="decimal" value={f.altura} onChange={(e) => m({ altura: e.target.value.replace(",", ".") })} /></div></Field></div>}
         {msg && <div className={cx("rounded-lg p-3 text-sm", msg.k === "ok" ? "bg-emerald-50 text-emerald-900" : msg.k === "am" ? "bg-amber-50 text-amber-900" : "bg-rose-50 text-rose-800")}>{msg.t}
           {msg.k === "ok" && f.tipo !== "A4" && /Teste enviado/.test(msg.t) && <span className="mt-1 block text-[12.5px]">Se a moldura saiu cortada, o tamanho ou a calibração está errado. {f.tipo === "ZPL" ? "Para calibrar a ZD220: com etiqueta colocada, segure o botão até piscar duas vezes e solte." : "Confira também o tamanho da etiqueta nas Preferências de impressão do driver."}</span>}</div>}
         {f.onde === "PC" && <p className="text-[12.5px] text-muted">No computador da impressora, uma vez só: Configurações › Impressoras › a impressora › Propriedades › Compartilhamento › &quot;Compartilhar esta impressora&quot;. Ele precisa estar ligado para imprimir.</p>}

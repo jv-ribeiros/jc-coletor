@@ -1,7 +1,9 @@
-// Impressoras (Sistema › Impressoras) e o adesivo de volume — design/pages/impressoras_v1.html.
-// O servidor monta a etiqueta (desenho em mm) e manda em ZPL, ou pelo driver do Windows (tipo DRIVER: Elgin, Argox...):
-//   PC   = a Zebra no USB de outro computador, compartilhada no Windows dele: copy /b para \\PC\fila (o PC só repassa; precisa estar ligado).
+// Impressoras (Sistema › Impressoras) e o que sai em cada uma — design/pages/impressoras_v1.html e impressoras_v4.html.
+// As etiquetas são layouts HTML (etiquetas.ts, pasta layouts\<ID da empresa>\). O servidor desenha o HTML e manda pronto, na língua da impressora:
+//   ZPL    = Zebra · EPL = Elgin L42 Pro, Argox (PPLB/EPL) · DRIVER = qualquer outra, pelo driver do Windows (mais lento) · A4 = folha
+//   PC   = no USB de outro computador, compartilhada no Windows dele: copy /b para \\PC\fila (o PC só repassa; precisa estar ligado).
 //   REDE = impressora com IP: direto na porta (9100).
+// Cada função (adesivo de volume, etiqueta de palete da produção e do recebimento) escolhe a impressora e o layout.
 // Senha de PC nunca vai para o banco: fica no cofre do Windows do usuário do serviço (DPAPI em servico\rede\<pc>.bin e Gerenciador de
 // Credenciais), como o acesso-rede.bat. Imprimir nunca trava a conferência: ela já gravou no Lieto antes e a falha volta como aviso.
 import fs from "node:fs";
@@ -12,12 +14,13 @@ import { execFile, spawn } from "node:child_process";
 import { db } from "./db";
 import { Erro, agora, evento, type Usuario } from "./comum";
 import { comConexao, consultar, num, txt } from "./fb";
-import { caber, caixa, texto, zs, type Adesivo, type Desenho, type Peca } from "./layouts/desenho";
-import { PADRAO, layoutPorId, resumo } from "./layouts";
+import { desenhar, epl, layoutPorId, layoutTeste, layouts, png1bit, zpl, type Bitmap, type Funcao, type Layout } from "./etiquetas";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-type Config = { nome: string; onde: "PC" | "REDE"; pc: string; fila: string; ip: string; porta: number; tipo: "ZPL" | "DRIVER" | "A4"; dpi: number; largura: number; altura: number; modelo: string };
-export type Impressora = Config & { id: number; ultimo_em: string | null; ultimo_ok: number | null; ultimo_msg: string | null };
+type Tipo = "ZPL" | "EPL" | "DRIVER" | "A4";
+type Config = { nome: string; onde: "PC" | "REDE"; pc: string; fila: string; ip: string; porta: number; tipo: Tipo; dpi: number; largura: number; altura: number };
+export type Impressora = Config & { id: number; modelo?: string | null; ultimo_em: string | null; ultimo_ok: number | null; ultimo_msg: string | null };
+const ETIQUETA = (t: Tipo) => t !== "A4";
 
 const servico = () => `${os.hostname()}\\${os.userInfo().username}`;
 const caminho = (i: Config) => (i.onde === "PC" ? `\\\\${i.pc}\\${i.fila}` : `${i.ip}:${i.porta}`);
@@ -27,24 +30,60 @@ function lerImp(id: number) {
   return x;
 }
 
-// ---------- cadastro ----------
-export function adesivoCfg(): { impressora: number | null; auto: boolean } {
-  try {
-    const v = JSON.parse((db().prepare("SELECT valor FROM opcoes WHERE chave = 'impressao.adesivo'").get() as Row | undefined)?.valor || "{}");
-    return { impressora: Number(v.impressora) || null, auto: v.auto !== false };
-  } catch { return { impressora: null, auto: true }; }
+// ---------- o que sai em cada uma: função → impressora + layout ----------
+export const FUNCOES: Record<string, { nome: string; layout: Funcao; dica: string }> = {
+  volume: { nome: "Adesivo de volume", layout: "volume", dica: "um por volume, no fim da conferência e em Etiquetas › Volume" },
+  producao: { nome: "Etiqueta de palete da produção", layout: "palete", dica: "Produção › apontamento › paletes. Sem impressora, sai a folha A4 pelo coletor" },
+  recebimento: { nome: "Etiqueta de palete do recebimento", layout: "palete", dica: "Etiquetas › Recebimento. Sem impressora, sai a folha A4 pelo coletor" },
+};
+type CfgFuncao = { impressora: number | null; layout: string | null; auto: boolean };
+const opc = (k: string) => { try { return JSON.parse((db().prepare("SELECT valor FROM opcoes WHERE chave = ?").get(k) as Row | undefined)?.valor || "null"); } catch { return null; } };
+const gravarOpc = (k: string, v: unknown) => db().prepare("INSERT INTO opcoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").run(k, JSON.stringify(v));
+// layout das versões anteriores (o modelo ficava na impressora)
+const ANTIGO: Record<string, string> = { COMPLETO: "142/volume-completo", "142-adesivo-completo": "142/volume-completo", SIMPLES: "180/volume-10x10", "180-adesivo-10x10": "180/volume-10x10" };
+export function funcoes(): Record<string, CfgFuncao> {
+  const v = (opc("impressao.funcoes") || {}) as Record<string, Partial<CfgFuncao>>, out: Record<string, CfgFuncao> = {};
+  for (const k of Object.keys(FUNCOES)) out[k] = { impressora: Number(v[k]?.impressora) || null, layout: v[k]?.layout || null, auto: v[k]?.auto !== false };
+  if (!opc("impressao.funcoes")) { // primeira vez: o adesivo vem da configuração antiga
+    const a = (opc("impressao.adesivo") || {}) as Row, imp = Number(a.impressora) || null;
+    const mod = imp ? (db().prepare("SELECT modelo FROM impressoras WHERE id = ?").get(imp) as Row | undefined)?.modelo : null;
+    out.volume = { impressora: imp, layout: ANTIGO[mod || ""] || null, auto: a.auto !== false };
+  }
+  return out;
 }
-const gravarAdesivo = (v: { impressora: number | null; auto: boolean }) =>
-  db().prepare("INSERT INTO opcoes (chave, valor) VALUES ('impressao.adesivo', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").run(JSON.stringify(v));
+export function salvarFuncoes(b: Row, u: Usuario) {
+  const atual = funcoes(), ls = layouts();
+  for (const k of Object.keys(FUNCOES)) {
+    const x = (b.funcoes || {})[k]; if (!x) continue;
+    const imp = Number(x.impressora) || null, lay = x.layout ? String(x.layout) : null;
+    if (imp && !ETIQUETA(lerImp(imp).tipo)) throw new Erro(`${FUNCOES[k].nome}: escolha uma impressora de etiqueta.`);
+    if (lay && !ls.some((l) => l.id === lay && l.funcao === FUNCOES[k].layout)) throw new Erro(`${FUNCOES[k].nome}: o layout ${lay} não existe na pasta.`);
+    atual[k] = { impressora: imp, layout: lay, auto: x.auto !== false };
+  }
+  gravarOpc("impressao.funcoes", atual);
+  evento("impressao", 0, u, "O QUE SAI EM CADA UMA", atual);
+  return lista();
+}
+// impressora + layout de uma função, prontos para imprimir (ou o motivo de não dar)
+function daFuncao(k: string): { i: Impressora; l: Layout } {
+  const c = funcoes()[k];
+  if (!c?.impressora) throw new Erro(`Nenhuma impressora escolhida para "${FUNCOES[k].nome}". Escolha em Sistema › Impressoras.`);
+  const l = layoutPorId(c.layout) || layouts().find((x) => x.funcao === FUNCOES[k].layout);
+  if (!l) throw new Erro(`Nenhum layout de "${FUNCOES[k].nome}" na pasta layouts do servidor.`);
+  return { i: lerImp(c.impressora), l };
+}
+export const nomeDaFuncao = (k: string) => { const c = funcoes()[k]; return c?.impressora ? (db().prepare("SELECT nome FROM impressoras WHERE id = ?").get(c.impressora) as Row | undefined)?.nome || null : null; };
 
+// ---------- cadastro ----------
 export function lista() {
-  const imps = db().prepare("SELECT * FROM impressoras ORDER BY nome").all() as Impressora[], ad = adesivoCfg();
+  const imps = db().prepare("SELECT * FROM impressoras ORDER BY nome").all() as Impressora[], fs_ = funcoes();
   return {
-    impressoras: imps.map((i) => ({ ...i, caminho: caminho(i), modelo: layoutPorId(i.modelo).id })),
-    adesivo: { ...ad, nome: imps.find((i) => i.id === ad.impressora)?.nome || null },
+    impressoras: imps.map((i) => ({ ...i, caminho: caminho(i) })),
+    funcoes: Object.entries(FUNCOES).map(([k, f]) => ({ id: k, ...f, ...fs_[k] })),
+    layouts: layouts().map(({ id, pasta, funcao, nome, largura, altura }) => ({ id, pasta, funcao, nome, largura, altura })),
+    pastaLayouts: path.join(process.cwd(), "layouts"),
     recentes: db().prepare("SELECT em, nome, oque, n, ok, msg, usuario FROM impressoes ORDER BY id DESC LIMIT 8").all(),
     servico: servico(),
-    layouts: resumo(),
   };
 }
 
@@ -52,7 +91,7 @@ const NOME_PC = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 function validar(b: Row): Config {
   const nome = String(b.nome || "").trim().slice(0, 60);
   if (!nome) throw new Erro("Dê um nome à impressora.");
-  const onde = b.onde === "REDE" ? "REDE" : "PC", tipo = b.tipo === "A4" ? "A4" : b.tipo === "DRIVER" ? "DRIVER" : "ZPL";
+  const onde = b.onde === "REDE" ? "REDE" : "PC", tipo: Tipo = (["A4", "DRIVER", "EPL"] as Tipo[]).find((t) => t === b.tipo) || "ZPL";
   if (tipo === "DRIVER" && onde !== "PC") throw new Erro("Pelo driver, a impressora precisa estar compartilhada num computador.");
   let pc = "", fila = "", ip = "", porta = 9100;
   if (onde === "PC") {
@@ -65,9 +104,8 @@ function validar(b: Row): Config {
     if (porta < 1 || porta > 65535) throw new Erro("Porta inválida.");
   }
   const dpi = [203, 300, 600].includes(Number(b.dpi)) ? Number(b.dpi) : 203, largura = Number(b.largura) || 100, altura = Number(b.altura) || 62;
-  if (tipo !== "A4" && (largura < 30 || largura > 120 || altura < 20 || altura > 200)) throw new Erro("Tamanho da etiqueta fora do normal (largura de 30 a 120 mm, altura de 20 a 200 mm).");
-  const modelo = layoutPorId(String(b.modelo || PADRAO)).id;
-  return { nome, onde, pc, fila, ip, porta, tipo, dpi, largura, altura, modelo };
+  if (ETIQUETA(tipo) && (largura < 30 || largura > 120 || altura < 20 || altura > 200)) throw new Erro("Tamanho da etiqueta fora do normal (largura de 30 a 120 mm, altura de 20 a 200 mm).");
+  return { nome, onde, pc, fila, ip, porta, tipo, dpi, largura, altura };
 }
 
 export async function salvar(b: Row, u: Usuario) {
@@ -78,12 +116,12 @@ export async function salvar(b: Row, u: Usuario) {
     if (r.erro) throw new Erro(r.erro);
     if (!r.filas!.some((f) => f.nome.toLowerCase() === v.fila.toLowerCase())) throw new Erro(`Não há impressora "${v.fila}" compartilhada em ${v.pc}. Clique em Procurar de novo.`);
   }
-  const campos = [v.nome, v.onde, v.pc, v.fila, v.ip, v.porta, v.tipo, v.dpi, v.largura, v.altura, v.modelo, u.nome, agora()];
+  const campos = [v.nome, v.onde, v.pc, v.fila, v.ip, v.porta, v.tipo, v.dpi, v.largura, v.altura, u.nome, agora()];
   let novo = id;
-  if (id) { lerImp(id); db().prepare("UPDATE impressoras SET nome=?, onde=?, pc=?, fila=?, ip=?, porta=?, tipo=?, dpi=?, largura=?, altura=?, modelo=?, por=?, em=? WHERE id = ?").run(...campos, id); }
+  if (id) { lerImp(id); db().prepare("UPDATE impressoras SET nome=?, onde=?, pc=?, fila=?, ip=?, porta=?, tipo=?, dpi=?, largura=?, altura=?, por=?, em=? WHERE id = ?").run(...campos, id); }
   else {
-    novo = Number(db().prepare("INSERT INTO impressoras (nome, onde, pc, fila, ip, porta, tipo, dpi, largura, altura, modelo, por, em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").run(...campos).lastInsertRowid);
-    if (v.tipo !== "A4" && !adesivoCfg().impressora) gravarAdesivo({ impressora: novo, auto: adesivoCfg().auto }); // a 1ª de etiqueta já vira a do adesivo
+    novo = Number(db().prepare("INSERT INTO impressoras (nome, onde, pc, fila, ip, porta, tipo, dpi, largura, altura, por, em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run(...campos).lastInsertRowid);
+    const fs_ = funcoes(); if (ETIQUETA(v.tipo) && !fs_.volume.impressora) { fs_.volume.impressora = novo; gravarOpc("impressao.funcoes", fs_); } // a 1ª de etiqueta já faz o adesivo
   }
   evento("impressao", novo, u, id ? "ALTEROU IMPRESSORA" : "CADASTROU IMPRESSORA", `${v.nome} · ${caminho(v)}`);
   return lista();
@@ -91,15 +129,10 @@ export async function salvar(b: Row, u: Usuario) {
 export function excluir(id: number, u: Usuario) {
   const i = lerImp(id);
   db().prepare("DELETE FROM impressoras WHERE id = ?").run(id);
-  const ad = adesivoCfg(); if (ad.impressora === id) gravarAdesivo({ impressora: null, auto: ad.auto });
+  const fs_ = funcoes(); let mudou = false;
+  for (const k of Object.keys(fs_)) if (fs_[k].impressora === id) { fs_[k].impressora = null; mudou = true; }
+  if (mudou) gravarOpc("impressao.funcoes", fs_);
   evento("impressao", id, u, "EXCLUIU IMPRESSORA", `${i.nome} · ${caminho(i)}`);
-  return lista();
-}
-export function salvarAdesivo(b: Row, u: Usuario) {
-  const imp = Number(b.impressora) || null;
-  if (imp && lerImp(imp).tipo === "A4") throw new Erro("O adesivo sai em impressora de etiqueta.");
-  gravarAdesivo({ impressora: imp, auto: b.auto !== false });
-  evento("impressao", imp || 0, u, "ADESIVO DE VOLUME", { impressora: imp, auto: b.auto !== false });
   return lista();
 }
 
@@ -235,8 +268,8 @@ const copiar = (arq: string, destino: string) => new Promise<void>((ok, falha) =
   execFile("cmd.exe", ["/d", "/c", "copy", "/b", arq, destino], { windowsHide: true, timeout: 45000, encoding: "buffer" }, (e, out, err) =>
     (e ? falha(new Error((oem(err as Buffer) + " " + oem(out as Buffer)).replace(/\s+/g, " ").trim() || e.message)) : ok())));
 
-// Pelo driver: o Windows do servidor desenha cada etiqueta numa página do tamanho dela e manda para a fila compartilhada,
-// como qualquer programa. O servidor precisa ter o driver daquela impressora (instala uma vez ao abrir \\PC e clicar nela).
+// Pelo driver (tipo DRIVER, só quando a impressora não entende ZPL nem EPL): o Windows do servidor põe cada etiqueta, já desenhada,
+// numa página do tamanho dela e manda para a fila compartilhada. Precisa do driver daquela impressora no servidor. É o caminho lento.
 const PS_DRIVER = String.raw`$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ms = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($ms)
@@ -253,7 +286,6 @@ try {
     $doc.DefaultPageSettings.PaperSize = New-Object Drawing.Printing.PaperSize('Lieto', [int][Math]::Round($d.largura / 0.254), [int][Math]::Round($d.altura / 0.254))
     $doc.DefaultPageSettings.Margins = New-Object Drawing.Printing.Margins(0, 0, 0, 0)
     $doc.DefaultPageSettings.Landscape = $false
-    $fam = 'Arial'; if ((New-Object Drawing.Text.InstalledFontCollection).Families.Name -contains 'Arial Narrow') { $fam = 'Arial Narrow' }
     $script:n = 0
     $doc.add_PrintPage({ param($s, $e)
       $g = $e.Graphics
@@ -261,51 +293,33 @@ try {
       $g.TranslateTransform([single](-$e.PageSettings.HardMarginX * 0.254), [single](-$e.PageSettings.HardMarginY * 0.254))
       $pw = $e.PageBounds.Width * 0.254; $ph = $e.PageBounds.Height * 0.254
       $k = [Math]::Min(1, [Math]::Min($pw / $d.largura, $ph / $d.altura)); if ($k -lt 0.97) { $g.ScaleTransform([single]$k, [single]$k) }
-      $g.TextRenderingHint = [Drawing.Text.TextRenderingHint]::SingleBitPerPixelGridFit
-      foreach ($p in @($d.etiquetas[$script:n])) {
-        if ($p.k -eq 'v') {
-          $st = $g.Save(); $g.TranslateTransform([single]($p.x + $p.w / 2), [single]($p.y + $p.h / 2)); $g.RotateTransform(-90)
-          $f = New-Object Drawing.Font($fam, [single]($p.t * 0.86), [Drawing.FontStyle]::Bold, [Drawing.GraphicsUnit]::Millimeter)
-          $sf = [Drawing.StringFormat]::GenericTypographic.Clone(); $sf.Alignment = [Drawing.StringAlignment]::Center; $sf.LineAlignment = [Drawing.StringAlignment]::Center; $sf.FormatFlags = [Drawing.StringFormatFlags]::NoWrap
-          $g.DrawString([string]$p.s, $f, [Drawing.Brushes]::Black, (New-Object Drawing.RectangleF([single](-$p.h / 2), [single](-$p.w / 2), [single]$p.h, [single]$p.w)), $sf)
-          $f.Dispose(); $sf.Dispose(); $g.Restore($st)
-        } elseif ($p.k -eq 'r') {
-          if ($p.b * 2 -ge [Math]::Min($p.w, $p.h)) { $g.FillRectangle([Drawing.Brushes]::Black, [single]$p.x, [single]$p.y, [single]$p.w, [single]$p.h) }
-          else { $pen = New-Object Drawing.Pen([Drawing.Color]::Black, [single]$p.b); $g.DrawRectangle($pen, [single]($p.x + $p.b / 2), [single]($p.y + $p.b / 2), [single]($p.w - $p.b), [single]($p.h - $p.b)); $pen.Dispose() }
-        } else {
-          $f = New-Object Drawing.Font($fam, [single]($p.h * 0.86), [Drawing.FontStyle]::Bold, [Drawing.GraphicsUnit]::Millimeter)
-          $sf = [Drawing.StringFormat]::GenericTypographic.Clone()
-          $sf.FormatFlags = [Drawing.StringFormatFlags]::LineLimit
-          if ($p.l -le 1) { $sf.FormatFlags = $sf.FormatFlags -bor [Drawing.StringFormatFlags]::NoWrap }
-          $sf.Trimming = [Drawing.StringTrimming]::Character
-          if ($p.al -eq 'C') { $sf.Alignment = [Drawing.StringAlignment]::Center }
-          $br = [Drawing.Brushes]::Black; if ($p.inv) { $br = [Drawing.Brushes]::White }
-          $g.DrawString([string]$p.s, $f, $br, (New-Object Drawing.RectangleF([single]$p.x, [single]$p.y, [single]$p.w, [single]($p.h * $p.l * 1.15))), $sf)
-          $f.Dispose(); $sf.Dispose()
-        }
-      }
+      $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::NearestNeighbor
+      $img = [Drawing.Image]::FromStream((New-Object IO.MemoryStream (,[Convert]::FromBase64String(@($d.imagens)[$script:n]))))
+      $g.DrawImage($img, (New-Object Drawing.RectangleF(0, 0, [single]$d.largura, [single]$d.altura)))
+      $img.Dispose()
       $script:n++
-      $e.HasMorePages = $script:n -lt @($d.etiquetas).Count
+      $e.HasMorePages = $script:n -lt @($d.imagens).Count
     })
     $doc.Print()
   }
 } catch { $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }; $r.codigo = 2; $r.mensagem = $x.Message }
 $r | ConvertTo-Json -Compress -Depth 4
 `;
-async function porDriver(i: Config, ds: Desenho[], nome: string) {
+async function porDriver(i: Config, bs: Bitmap[], l: Layout, nome: string) {
   if (!(await alcanca(i.pc, 445, 4000))) throw new Erro(`${i.pc} não respondeu. O computador da impressora está ligado e na rede?`);
-  const r = await powershell({ fila: caminho(i), nome, largura: i.largura, altura: i.altura, etiquetas: ds }, PS_DRIVER, 60000,
-    `O Windows do servidor não conseguiu se ligar a ${caminho(i)} em 1 minuto. No servidor, abra \\\\${i.pc} no Explorer e dê dois cliques na impressora ${i.fila}: se o Windows disser "Não foi possível conectar-se à impressora", resolva isso primeiro (é do Windows, não do sistema).`);
-  if (r.codigo === 1) throw new Erro(`O servidor não tem o driver de ${caminho(i)}. No servidor, entre com um administrador, abra \\\\${i.pc} no Explorer e dê dois cliques na impressora ${i.fila}: o Windows instala o driver. Depois teste de novo.`);
+  const r = await powershell({ fila: caminho(i), nome, largura: l.largura, altura: l.altura, imagens: bs.map((b) => png1bit(b).toString("base64")) }, PS_DRIVER, 60000,
+    `O Windows do servidor não conseguiu se ligar a ${caminho(i)} em 1 minuto. Se a impressora for Elgin ou Argox, mude o tipo dela para "EPL", que não usa driver.`);
+  if (r.codigo === 1) throw new Erro(`O servidor não tem o driver de ${caminho(i)}. Se a impressora for Elgin ou Argox, mude o tipo dela para "EPL", que não precisa de driver.`);
   if (r.codigo) throw new Erro(`O Windows não imprimiu em ${caminho(i)}: ${r.mensagem || "erro"}`);
 }
 
-async function enviar(i: Config, ds: Desenho[], nome = "Lieto") {
-  if (i.tipo === "DRIVER") return porDriver(i, ds, nome);
-  const buf = Buffer.from(zpl(i, ds), "utf8");
+// manda as etiquetas já desenhadas, na língua da impressora
+async function enviar(i: Config, bs: Bitmap[], l: Layout, nome = "Lieto") {
+  if (i.tipo === "DRIVER") return porDriver(i, bs, l, nome);
+  const buf = i.tipo === "EPL" ? epl(bs) : zpl(bs);
   if (i.onde === "REDE") return enviarRede(i.ip, i.porta, buf);
   if (!(await alcanca(i.pc, 445, 4000))) throw new Erro(`${i.pc} não respondeu. O computador da impressora está ligado e na rede?`);
-  const arq = path.join(os.tmpdir(), `jc-impressao-${process.pid}-${Date.now()}.zpl`);
+  const arq = path.join(os.tmpdir(), `jc-impressao-${process.pid}-${Date.now()}.prn`);
   fs.writeFileSync(arq, buf);
   try { await copiar(arq, caminho(i)); }
   catch (e) {
@@ -321,26 +335,25 @@ function registrar(i: Impressora | null, nome: string, oque: string, n: number, 
   db().prepare("INSERT INTO impressoes (em, impressora, nome, oque, n, ok, msg, usuario) VALUES (?,?,?,?,?,?,?,?)").run(agora(), i?.id ?? null, nome, oque, n, erro ? 0 : 1, erro, u?.nome ?? "SISTEMA");
   if (i) db().prepare("UPDATE impressoras SET ultimo_em = ?, ultimo_ok = ?, ultimo_msg = ? WHERE id = ?").run(agora(), erro ? 0 : 1, erro || oque, i.id);
 }
-
-// ---------- desenho da etiqueta ----------
-// As peças (texto, texto deitado, caixa) e os layouts prontos por empresa ficam em layouts/. Aqui elas viram ZPL ou vão pelo driver.
-// ZPL: mm convertidos para pontos pela resolução; fonte 0 (a escalável que toda Zebra tem), ^CI28 = UTF-8; ^A0B = deitado, lendo de baixo para cima
-function zpl(i: Config, ds: Desenho[]) {
-  const d = (mm: number) => Math.max(1, Math.round((mm * i.dpi) / 25.4));
-  const peca = (p: Peca) => p.k === "r" ? `^FO${d(p.x)},${d(p.y)}^GB${d(p.w)},${d(p.h)},${d(p.b)},B,${p.r}^FS`
-    : p.k === "v" ? `^FO${d(p.x + (p.w - p.t) / 2)},${d(p.y)}^A0B,${d(p.t)},${d(p.t)}^FB${d(p.h)},1,0,C,0^FD${p.s}^FS`
-    : `^FO${d(p.x)},${d(p.y)}${p.inv ? "^FR" : ""}^A0N,${d(p.h)},${d(p.h)}^FB${d(p.w)},${p.l},0,${p.al},0^FD${p.s}^FS`;
-  return ds.map((pecas) => `^XA^CI28^PW${d(i.largura)}^LL${d(i.altura)}^LH0,0${pecas.map(peca).join("")}^XZ\n`).join("");
-}
-const adesivo = (i: Config, a: Adesivo, vol: number, total: number) => layoutPorId(i.modelo).desenhar(a, vol, total, i.largura, i.altura);
-function teste_(i: Config): Desenho {
-  const meio = i.altura / 2, quando = agora().slice(0, 16).split(" ").map((x, k) => (k ? x : `${x.slice(8, 10)}/${x.slice(5, 7)}`)).join(" ");
-  return [caixa(1, 1, i.largura - 2, i.altura - 2, 0.8, 0),
-    texto(3, meio - 9, 6, i.largura - 6, caber(zs(`TESTE - ${i.nome}`), i.largura - 6, [6, 5, 4], 1).s, 1, "C"),
-    texto(3, meio - 0.5, 3.2, i.largura - 6, `${quando} - ${i.largura} x ${i.altura} mm - ${i.tipo === "DRIVER" ? "pelo driver" : `${i.dpi} dpi`}`, 1, "C"),
-    texto(3, meio + 4.5, 3.2, i.largura - 6, "a moldura tem que sair inteira", 1, "C")];
+// desenha e manda, contando o tempo de cada parte (vai para o log do serviço: é por ele que se acha a demora)
+async function imprimir(i: Impressora, l: Layout, dados: Record<string, unknown>[], oque: string, u: Usuario | null, t0 = Date.now()) {
+  const t1 = Date.now();
+  try {
+    const bs = await desenhar(l, dados, i.dpi || 203), t2 = Date.now();
+    await enviar(i, bs, l, oque);
+    const t3 = Date.now(), tempo = `dados ${t1 - t0} ms · desenho ${t2 - t1} ms · envio ${t3 - t2} ms`;
+    console.log(`[IMPRESSAO] ${oque} · ${l.id} → ${i.nome} (${i.tipo}) · ${tempo}`);
+    registrar(i, i.nome, oque, dados.length, null, u);
+    return { ok: true as const, n: dados.length, impressora: i.nome, em: agora(), segundos: Math.round((t3 - t0) / 100) / 10 };
+  } catch (e) {
+    console.log(`[IMPRESSAO] ${oque} · ${l.id} → ${i.nome} (${i.tipo}) · FALHOU em ${Date.now() - t0} ms: ${(e as Error).message}`);
+    registrar(i, i.nome, oque, dados.length, (e as Error).message, u);
+    return { ok: false as const, n: dados.length, impressora: i.nome, erro: (e as Error).message };
+  }
 }
 
+// ---------- dados do adesivo de volume ----------
+const limpa = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
 async function dados(pedidos: number[]) {
   return comConexao(async (c) => {
     const l = await consultar(c, `select a.numdoc, a.qntvol, b.nomcli, b.endcli, b.numcli, b.comcli, b.baicli, b.cidcli, b.endent, b.nument, b.coment, b.baient, b.cident, b.nomfan fancli,
@@ -349,9 +362,11 @@ async function dados(pedidos: number[]) {
       const ent = !!txt(x.ENDENT), p = ent ? ["ENDENT", "NUMENT", "COMENT", "BAIENT"] : ["ENDCLI", "NUMCLI", "COMCLI", "BAICLI"];
       // o pedaço vazio some: "RUA X, 55 - CENTRO", sem o ", -"
       const endereco = [[txt(x[p[0]]), txt(x[p[1]]), txt(x[p[2]])].filter(Boolean).join(", "), txt(x[p[3]])].filter(Boolean).join(" - ");
-      const a: Adesivo = { pedido: num(x.NUMDOC), volumes: num(x.QNTVOL), codemp: num(x.CODEMP), empresa: txt(x.NOMFAN) || txt(x.NOMEMP), razao: txt(x.NOMEMP), cidadeEmp: [txt(x.CIDEMP), txt(x.ESTEMP)].filter(Boolean).join(" - "),
-        cliente: zs(txt(x.NOMCLI)).toUpperCase(), fantasia: zs(txt(x.FANCLI) || txt(x.NOMCLI)).toUpperCase(), endereco: zs(endereco).toUpperCase(), cidade: zs((ent && txt(x.CIDENT)) || txt(x.CIDCLI)).toUpperCase() };
-      return [a.pedido, a];
+      return [num(x.NUMDOC), {
+        pedido: num(x.NUMDOC), volumes: num(x.QNTVOL), codemp: num(x.CODEMP),
+        empresa: limpa(txt(x.NOMFAN) || txt(x.NOMEMP)), razao: limpa(txt(x.NOMEMP)), cidade_empresa: limpa(txt(x.CIDEMP)), uf_empresa: limpa(txt(x.ESTEMP)),
+        cliente: limpa(txt(x.FANCLI) || txt(x.NOMCLI)), cliente_nome: limpa(txt(x.NOMCLI)), endereco: limpa(endereco), cidade: limpa((ent && txt(x.CIDENT)) || txt(x.CIDCLI)),
+      }] as [number, Row];
     }));
   });
 }
@@ -368,9 +383,10 @@ export async function teste(b: Row, u: Usuario) {
       if (reg) registrar(reg, i.nome, "Teste de conexão", 0, null, u);
       return { ok: true, msg: i.onde === "REDE" ? `Respondeu na porta ${i.porta}.` : `${i.pc} respondeu.` };
     }
-    await enviar(i, [teste_(i)], `Teste - ${i.nome}`);
+    const l = layoutTeste(i.largura, i.altura), a = Date.now();
+    await enviar(i, await desenhar(l, [{ nome: i.nome, quando: agora().slice(0, 16).split(" ").map((x, k) => (k ? x : `${x.slice(8, 10)}/${x.slice(5, 7)}`)).join(" "), dpi: i.tipo === "DRIVER" ? "pelo driver" : `${i.tipo} ${i.dpi} dpi` }], i.dpi || 203), l, `Teste - ${i.nome}`);
     if (reg) registrar(reg, i.nome, "Etiqueta de teste", 1, null, u);
-    return { ok: true, msg: `Teste enviado às ${agora().slice(11, 16)}. Saiu uma etiqueta com a moldura inteira nas quatro bordas?` };
+    return { ok: true, msg: `Teste enviado às ${agora().slice(11, 16)}, em ${((Date.now() - a) / 1000).toFixed(1)} s. Saiu uma etiqueta com a moldura inteira nas quatro bordas?` };
   } catch (e) {
     if (reg) registrar(reg, i.nome, "Teste", 0, (e as Error).message, u);
     return { ok: false, erro: (e as Error).message, precisaSenha: /recusou o usuário/.test((e as Error).message) };
@@ -380,42 +396,45 @@ export async function teste(b: Row, u: Usuario) {
 // adesivos de um ou mais pedidos (todos os volumes, ou só os escolhidos quando é um pedido só). Falha volta como resposta, não como erro.
 // total: quantos volumes sai no adesivo (trocado no coletor); sem ele, o da conferência no Lieto. O Lieto não muda.
 export async function imprimirAdesivos(lista: { pedido: number; volumes?: number[]; total?: number }[], u: Usuario | null) {
-  const cfg = adesivoCfg();
-  if (!cfg.impressora) throw new Erro("Nenhuma impressora escolhida para o adesivo. Escolha em Sistema › Impressoras.");
-  const i = lerImp(cfg.impressora), ds = await dados(lista.map((x) => x.pedido));
-  const z: Desenho[] = []; let n = 0;
-  const por: { pedido: number; n: number; total: number }[] = [];
+  const t0 = Date.now(), { i, l } = daFuncao("volume"), ds = await dados(lista.map((x) => x.pedido));
+  const etq: Row[] = [], por: { pedido: number; n: number; total: number }[] = [];
   for (const x of lista) {
     const a = ds.get(Number(x.pedido));
     if (!a) throw new Erro(`Pedido ${x.pedido} não encontrado.`, 404);
     const total = Math.min(999, Math.max(1, Math.trunc(Number(x.total)) || a.volumes)), vs = (x.volumes?.length ? x.volumes.map(Number) : Array.from({ length: total }, (_, k) => k + 1)).filter((v) => v >= 1 && v <= total);
-    for (const v of vs) z.push(adesivo(i, a, v, total));
-    n += vs.length; por.push({ pedido: a.pedido, n: vs.length, total });
+    for (const v of vs) etq.push({ ...a, caixa: v, total });
+    por.push({ pedido: a.pedido, n: vs.length, total });
   }
-  if (!n) throw new Erro("Nenhum volume para imprimir.");
-  const oque = lista.length === 1 ? `Adesivos do pedido ${lista[0].pedido} (${n})` : `Adesivos de ${lista.length} pedidos (${n})`;
-  try {
-    await enviar(i, z, oque); registrar(i, i.nome, oque, n, null, u);
-    return { ok: true, n, impressora: i.nome, em: agora(), pedidos: por };
-  } catch (e) {
-    registrar(i, i.nome, oque, n, (e as Error).message, u);
-    return { ok: false, n, impressora: i.nome, erro: (e as Error).message, pedidos: por };
-  }
+  if (!etq.length) throw new Erro("Nenhum volume para imprimir.");
+  const oque = lista.length === 1 ? `Adesivos do pedido ${lista[0].pedido} (${etq.length})` : `Adesivos de ${lista.length} pedidos (${etq.length})`;
+  return { ...(await imprimir(i, l, etq, oque, u, t0)), pedidos: por };
 }
 // Coletor › Etiquetas › Volume: de quem é o pedido e quantos volumes, antes de imprimir
 export async function previaAdesivo(pedido: number) {
   const a = (await dados([pedido])).get(pedido);
   if (!a) throw new Erro(`Pedido ${pedido} não encontrado.`, 404);
-  return { pedido: a.pedido, cliente: a.cliente, cidade: a.cidade, volumes: a.volumes, impressora: adesivoColetor().impressora };
+  return { pedido: a.pedido, cliente: a.cliente, cidade: a.cidade, volumes: a.volumes, impressora: nomeDaFuncao("volume") };
 }
-export const adesivoColetor = () => { const c = adesivoCfg(); return { impressora: c.impressora ? (db().prepare("SELECT nome FROM impressoras WHERE id = ?").get(c.impressora) as Row | undefined)?.nome || null : null, auto: c.auto }; };
+export const adesivoColetor = () => ({ impressora: nomeDaFuncao("volume"), auto: funcoes().volume.auto });
 
 // fim da conferência: com a impressora do adesivo escolhida e "imprimir sozinho" ligado, os adesivos saem já
 export async function aoConferir<T extends Row>(r: T, u: Usuario): Promise<T & { impressao?: Row }> {
   if (r.status !== "CONFERIDA") return r;
-  const cfg = adesivoCfg(), peds: number[] = r.pedidos || (r.pedido ? [r.pedido] : []);
+  const cfg = funcoes().volume, peds: number[] = r.pedidos || (r.pedido ? [r.pedido] : []);
   if (!cfg.impressora || !peds.length) return r;
-  if (!cfg.auto) return { ...r, impressao: { manual: true, impressora: adesivoColetor().impressora } };
+  if (!cfg.auto) return { ...r, impressao: { manual: true, impressora: nomeDaFuncao("volume") } };
   try { return { ...r, impressao: await imprimirAdesivos(peds.map((p) => ({ pedido: p })), u) }; }
   catch (e) { return { ...r, impressao: { ok: false, erro: (e as Error).message } }; }
+}
+
+// Etiquetas de palete (produção e recebimento) na impressora de etiqueta. O coletor já fez a conta dos paletes e manda uma por palete.
+export const configEtiquetas = () => ({ producao: nomeDaFuncao("producao"), recebimento: nomeDaFuncao("recebimento") });
+export async function imprimirPaletes(b: Row, u: Usuario) {
+  const k = b.funcao === "recebimento" ? "recebimento" : b.funcao === "producao" ? "producao" : "";
+  if (!k) throw new Erro("Função de impressão inválida.");
+  const folhas = (Array.isArray(b.folhas) ? b.folhas : []).slice(0, 200) as Row[];
+  if (!folhas.length) throw new Erro("Nenhuma etiqueta para imprimir.");
+  const { i, l } = daFuncao(k), s = (x: unknown) => String(x ?? "").slice(0, 200);
+  const etq = folhas.map((f) => ({ produto: s(f.produto), codigo: s(f.codigo), unidade: s(f.unidade), validade: s(f.validade), quantidade: s(f.quantidade), palete: s(f.palete), rodape1: s(f.rodape1), rodape2: s(f.rodape2), ean: s(f.ean) }));
+  return imprimir(i, l, etq, `${FUNCOES[k].nome}: ${s(b.titulo) || etq[0].produto} (${etq.length})`, u);
 }

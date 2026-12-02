@@ -23,7 +23,7 @@ export default function FolhasProducao() {
     })).catch((e) => setErro((e as Error).message));
   }, [id]);
 
-  return <FolhasPaletes titulo="Folhas dos paletes" d={d} erro={erro}
+  return <FolhasPaletes funcao="producao" titulo="Folhas dos paletes" d={d} erro={erro}
     voltar={() => { if (window.history.length > 1) router.back(); else router.push("/coletor/producao"); }}
     registrar={async (iso, folhas) => { await api(`producao/${id}/paletes`, { validade: iso, folhas }); }} />;
 }

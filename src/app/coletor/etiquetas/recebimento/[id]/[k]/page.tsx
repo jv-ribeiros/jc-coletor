@@ -27,7 +27,7 @@ export default function FolhasRecebimento() {
     }).catch((e) => setErro((e as Error).message));
   }, [id, k]);
 
-  return <FolhasPaletes titulo="Folhas dos paletes" d={d} erro={erro}
+  return <FolhasPaletes funcao="recebimento" titulo="Folhas dos paletes" d={d} erro={erro}
     voltar={() => { if (window.history.length > 1) router.back(); else router.push("/coletor/etiquetas?aba=recebimento"); }}
     registrar={async (iso, folhas) => { await api(`etiquetas/recebimento/${id}`, { codpro: d?.codpro, nompro: d?.nompro, validade: iso, folhas }); }} />;
 }

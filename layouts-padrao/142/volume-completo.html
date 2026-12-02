@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="etiqueta" data-funcao="volume" data-nome="Adesivo de volume completo" data-largura="100" data-altura="62">
+<!--
+  Adesivo de volume completo (Zebra, 100 × 62 mm), o da foto do Word. Desenho: design/pages/impressoras_v1.html.
+  Cabeçalho da empresa numa caixa, cliente, endereço, documento, o volume em branco na caixa preta e a cidade grande.
+  Campos: {{empresa}} {{razao}} {{cidade_empresa}} {{uf_empresa}} {{cliente_nome}} {{endereco}} {{cidade}} {{caixa}} {{total}} {{pedido}}
+-->
+<style>
+@font-face{font-family:RC;src:url(../fontes/RobotoCondensed-Bold.ttf);font-weight:700}
+@font-face{font-family:RC;src:url(../fontes/RobotoCondensed-Regular.ttf);font-weight:400}
+*{box-sizing:border-box}
+html,body{margin:0;width:100mm;height:62mm;background:#fff;color:#000;font-family:RC,"Arial Narrow",Arial,sans-serif;text-transform:uppercase;overflow:hidden}
+.et{position:absolute;inset:2.5mm;display:flex;flex-direction:column;gap:.9mm}
+.cb{border:.5mm solid #000;border-radius:1.2mm;height:15mm;padding:1mm 2mm;display:flex;flex-direction:column;justify-content:center;gap:.6mm;flex:none}
+.cb b{font-size:4.6mm;white-space:nowrap;overflow:hidden}.cb span{font-size:2.6mm;white-space:nowrap;overflow:hidden}
+.rt{font-size:2.3mm;letter-spacing:.03em}
+.v1{font-size:3.9mm;font-weight:700;line-height:1.05}.v2{font-size:3.2mm;line-height:1.05}
+.ba{display:flex;align-items:flex-end;gap:2.5mm;margin-top:auto}.ba>div:first-child{flex:1;min-width:0}
+.doc{font-size:8.6mm;font-weight:700;line-height:.95}
+.vol{background:#000;color:#fff;font-weight:700;font-size:12mm;width:30mm;height:15mm;display:flex;align-items:center;justify-content:center;flex:none;white-space:nowrap}
+.cid{font-size:5.8mm;font-weight:700;white-space:nowrap;flex:none}
+</style></head><body>
+<div class="et">
+  <div class="cb"><b>{{empresa}}</b><span>{{razao}}</span><span>{{cidade_empresa}} - {{uf_empresa}}</span></div>
+  <div><div class="rt">Cliente</div><div class="v1" id="cli">{{cliente_nome}}</div></div>
+  <div><div class="rt">Endereço</div><div class="v2" id="end">{{endereco}}</div></div>
+  <div class="ba"><div><div class="rt">Documento</div><div class="doc">{{pedido}}</div></div><div class="vol"><span id="vol">{{caixa}}/{{total}}</span></div></div>
+  <div class="cid" id="cid">{{cidade}}</div>
+</div>
+<script>
+// diminui a letra até caber na largura (e em até 2 linhas, no cliente e no endereço)
+function cabe(el, max, min, linhas) {
+  let f = max;
+  for (; f > min; f -= 0.2) { el.style.fontSize = f + "mm"; const lh = parseFloat(getComputedStyle(el).lineHeight); if (el.scrollWidth <= el.clientWidth + 0.5 && el.getBoundingClientRect().height <= lh * (linhas || 1) + 0.5) break; }
+  el.style.fontSize = f + "mm";
+}
+document.fonts.ready.then(() => {
+  const $ = (id) => document.getElementById(id);
+  cabe($("cli"), 3.9, 2.8, 2); cabe($("end"), 3.2, 2.3, 2); cabe($("cid"), 5.8, 3.6);
+  // o volume é uma linha dentro da caixa preta: mede pela largura da caixa
+  const v = $("vol"); let f = 12; v.style.fontSize = f + "mm";
+  while (f > 6 && v.getBoundingClientRect().width > v.parentElement.clientWidth - 4) { f -= 0.5; v.style.fontSize = f + "mm"; }
+});
+</script>
+</body></html>

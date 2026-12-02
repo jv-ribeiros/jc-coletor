@@ -5,6 +5,8 @@
 // Usada pela produção (Produção › apontamento › Folhas dos paletes) e pelo recebimento (Etiquetas › Recebimento).
 // Divide pela montagem do cadastro (camadas × caixas por camada): N folhas cheias + a da sobra; só muda a quantidade e o nº do palete.
 // Sem validade (e sem marcar "Produto sem validade") não imprime: folha sem validade no aéreo é o erro que a folha existe para evitar.
+// Com impressora de etiqueta escolhida para a função (Sistema › Impressoras › O que sai em cada uma), sai uma etiqueta por palete nela,
+// com o layout HTML da função; sem, sai a meia folha A4 pela impressora do Android, como antes.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, CircleAlert, LoaderCircle, Printer } from "lucide-react";
 import { cx, useToast } from "@/components/ui";
@@ -27,13 +29,16 @@ export type DadosFolha = {
   rodape: string[];                     // as duas linhas miúdas da folha
 };
 
-export function FolhasPaletes({ titulo, d, erro, voltar, registrar }: {
-  titulo: string; d: DadosFolha | null; erro: string; voltar: () => void;
+export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
+  titulo: string; d: DadosFolha | null; erro: string; voltar: () => void; funcao: "producao" | "recebimento";
   registrar: (iso: string, folhas: number) => Promise<void>; // guarda a validade e deixa no histórico
 }) {
   const toast = useToast();
   const [por, setPor] = useState(""), [cam, setCam] = useState(""), [cx_, setCx] = useState(""), [salvar, setSalvar] = useState(true), [comSobra, setComSobra] = useState(true), [oc, setOc] = useState(false);
   const [val, setVal] = useState(""), [semVal, setSemVal] = useState(false), [cadSalvo, setCadSalvo] = useState<DadosFolha["palete"]>(null);
+  // impressora de etiqueta desta função (null = folha A4 pelo coletor)
+  const [impressora, setImpressora] = useState<string | null>(null);
+  useEffect(() => { api<Record<string, string | null>>("etiquetas/config").then((c) => setImpressora(c[funcao] || null)).catch(() => {}); }, [funcao]);
 
   useEffect(() => {
     if (!d) return;
@@ -69,7 +74,13 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar }: {
       }
       try { await registrar(iso, folhas.length); }
       catch (e) { toast(`Não registrou a impressão: ${(e as Error).message} As folhas saem do mesmo jeito.`, "erro"); }
-    } finally { setOc(false); }
+      if (impressora) {
+        const r = await api<{ ok: boolean; n: number; erro?: string; segundos?: number }>("etiquetas/paletes", { funcao, titulo: d.nompro, folhas: folhas.map((f) => ({
+          produto: d.nompro || d.codpro, codigo: d.codpro, unidade: d.unipro, validade: textoVal, quantidade: fq(f.qtd), palete: f.pal, rodape1: d.rodape[0] || "", rodape2: d.rodape[1] || "", ean: d.ean || "" })) });
+        toast(r.ok ? `${r.n} ${r.n === 1 ? "etiqueta enviada" : "etiquetas enviadas"} para ${impressora} em ${r.segundos} s.` : `Não saiu: ${r.erro}`, r.ok ? undefined : "erro");
+        return;
+      }
+    } catch (e) { toast((e as Error).message, "erro"); return; } finally { setOc(false); }
     // dá tempo de o React desenhar as folhas antes de abrir a impressão
     setTimeout(() => window.print(), 50);
   }
@@ -139,7 +150,7 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar }: {
         {d && (
           <div className="rodape">
             <button onClick={imprimir} disabled={!!falta || oc} className="bt1 flex items-center justify-center gap-2">
-              {oc ? <LoaderCircle className="size-6 animate-spin" /> : falta || <><Printer className="size-6" />Imprimir {folhas.length} {folhas.length === 1 ? "folha" : "folhas"}</>}
+              {oc ? <LoaderCircle className="size-6 animate-spin" /> : falta || <><Printer className="size-6" />{impressora ? `Imprimir ${folhas.length} ${folhas.length === 1 ? "etiqueta" : "etiquetas"} na ${impressora}` : `Imprimir ${folhas.length} ${folhas.length === 1 ? "folha" : "folhas"}`}</>}
             </button>
           </div>
         )}

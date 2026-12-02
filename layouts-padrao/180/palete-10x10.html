@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="etiqueta" data-funcao="palete" data-nome="Etiqueta de palete 10 × 10" data-largura="100" data-altura="100">
+<!--
+  Etiqueta de palete 10 × 10 (produção e recebimento), para ler do chão. Desenho: design/pages/etiquetas-avulsas_v2.html, sem área preta (ribbon):
+  a validade vai numa caixa de contorno grosso em vez da faixa preta.
+  Campos: {{produto}} {{codigo}} {{unidade}} {{validade}} {{quantidade}} {{palete}} {{rodape1}} {{rodape2}} {{ean}}
+-->
+<style>
+@font-face{font-family:RC;src:url(../fontes/RobotoCondensed-Bold.ttf);font-weight:700}
+@font-face{font-family:RC;src:url(../fontes/RobotoCondensed-Regular.ttf);font-weight:400}
+*{box-sizing:border-box}
+html,body{margin:0;width:100mm;height:100mm;background:#fff;color:#000;font-family:RC,"Arial Narrow",Arial,sans-serif;text-transform:uppercase;overflow:hidden}
+.et{position:absolute;inset:1.5mm;border:.5mm solid #000;display:grid;grid-template-rows:26mm 27mm 27mm 1fr}
+.et>div{display:flex;min-width:0;min-height:0;border-bottom:.35mm solid #000;overflow:hidden}
+.et>div:last-child{border-bottom:0}
+.nm{align-items:center;padding:0 1.4mm}.nm span{display:block;width:100%;font-weight:700;line-height:.95}
+.lb{width:4.6mm;flex:none;border-right:.35mm solid #000;display:flex;align-items:center;justify-content:center}
+.lb span{writing-mode:vertical-rl;transform:rotate(180deg);font-size:2.2mm;font-weight:700;letter-spacing:.08em;white-space:nowrap}
+/* validade: contorno grosso no lugar da faixa preta */
+.va{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;border:1.2mm solid #000;margin:1.2mm}
+.va span,.q span,.pl span{font-weight:700;line-height:.8;white-space:nowrap}
+.q{flex:1;min-width:0;display:flex;align-items:center;justify-content:center}.q small{font-size:.42em;margin-left:.15em}
+.pl{width:34%;flex:none;border-left:.35mm solid #000;display:flex;align-items:center;justify-content:center}
+.pal{display:flex;flex:1;min-width:0}
+.rp{align-items:center;gap:1.5mm;padding:0 1.4mm;font-size:2.4mm;line-height:1.25}
+.rp .mi{flex:1;min-width:0}.rp .mi span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ean{width:30mm;flex:none;text-align:center;font-size:2mm}.ean svg{display:block;width:100%;height:6mm}
+</style></head><body>
+<div class="et">
+  <div class="nm"><span id="nm">{{produto}}</span></div>
+  <div><div class="lb"><span>VALIDADE</span></div><div class="va"><span id="va">{{validade}}</span></div></div>
+  <div><div class="lb"><span>QTD</span></div><div class="pal"><div class="q"><span id="q">{{quantidade}}<small>{{unidade}}</small></span></div><div class="pl"><span id="pl">{{palete}}</span></div></div></div>
+  <div class="rp"><div class="mi"><span>{{rodape1}}</span><span>{{rodape2}}</span></div><div class="ean" id="ean" data-c="{{ean}}"></div></div>
+</div>
+<script>
+// a maior letra (mm) com que o texto cabe no espaço do pai (largura e altura), em até "linhas" linhas
+function cabe(el, max, min, linhas) {
+  const p = el.parentElement, cs = getComputedStyle(p), pr = p.getBoundingClientRect(), n = (k) => parseFloat(cs[k]) || 0;
+  const aw = pr.width - n("paddingLeft") - n("paddingRight") - n("borderLeftWidth") - n("borderRightWidth");
+  const ah = pr.height - n("paddingTop") - n("paddingBottom") - n("borderTopWidth") - n("borderBottomWidth");
+  const bloco = getComputedStyle(el).display === "block";
+  const nLinhas = () => { const rg = document.createRange(); rg.selectNodeContents(el); return new Set([...rg.getClientRects()].map((r) => Math.round(r.bottom))).size; };
+  let f = max;
+  for (; f > min; f -= 0.25) {
+    el.style.fontSize = f + "mm";
+    const r = el.getBoundingClientRect();
+    if ((bloco ? el.scrollWidth <= el.clientWidth + 1 : r.width <= aw + 1) && r.height <= ah + 1 && (!(linhas > 1) || nLinhas() <= linhas)) break;
+  }
+  el.style.fontSize = f + "mm";
+  return f;
+}
+// EAN-13 (só o leitor usa: pequeno, no canto). Código inválido não desenha barras.
+function ean13(c) {
+  if (!/^\d{13}$/.test(c)) return "";
+  const L = ["0001101","0011001","0010011","0111101","0100011","0110001","0101111","0111011","0110111","0001011"], P = ["LLLLLL","LLGLGG","LLGGLG","LLGGGL","LGLLGG","LGGLLG","LGGGLL","LGLGLG","LGLGGL","LGGLGL"];
+  const n = [...c].map(Number), inv = (s) => [...s].map((b) => (b === "1" ? "0" : "1")).join("");
+  if ((10 - (n.slice(0, 12).reduce((s, x, k) => s + x * (k % 2 ? 3 : 1), 0) % 10)) % 10 !== n[12]) return "";
+  let b = "101"; for (let k = 1; k <= 6; k++) b += P[n[0]][k - 1] === "L" ? L[n[k]] : [...inv(L[n[k]])].reverse().join("");
+  b += "01010"; for (let k = 7; k <= 12; k++) b += inv(L[n[k]]); b += "101";
+  const d = [...b.matchAll(/1+/g)].map((m) => `M${m.index} 0h${m[0].length}v10h-${m[0].length}z`).join("");
+  return `<svg viewBox="0 0 ${b.length} 10" preserveAspectRatio="none" shape-rendering="crispEdges"><path d="${d}"/></svg>${c}`;
+}
+document.fonts.ready.then(() => {
+  const $ = (id) => document.getElementById(id);
+  cabe($("nm"), 13, 4, 2); cabe($("va"), 20, 6); cabe($("q"), 22, 6); cabe($("pl"), 16, 5);
+  $("ean").innerHTML = ean13($("ean").dataset.c);
+});
+</script>
+</body></html>

@@ -17,3 +17,6 @@ design/
 *.db*
 .env*
 servico/rede/
+
+# layouts das etiquetas em uso (o servidor copia de layouts-padrao/ os que faltam)
+/layouts/
