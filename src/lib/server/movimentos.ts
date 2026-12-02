@@ -14,7 +14,7 @@ import * as erp from "./erp";
 import * as PD from "./perda";
 import * as R from "./retorno";
 import { Erro, agora, evento, juntar, limparObs, obsErp, r4, r6, type Usuario } from "./comum";
-import { comConexao, consultar, emTransacao, executar, hoje, num, txt, type Conexao } from "./fb";
+import { comConexao, consultar, emTransacao, executar, hoje, num, numeroProducao, txt, type Conexao } from "./fb";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 export type Linha = { ret?: number; codmot?: number; codide?: number; codpro: string; codint: number; nompro: string; qtd: number; entsai: "E" | "S"; obs: string; precus: number; codset: number | null };
@@ -107,11 +107,11 @@ export async function lancar(id: number, u: Usuario) {
   } finally { emAndamento.delete(id); }
 }
 // Transformação = Ordem de Transferência do Lieto: linha em PRODUCOES (CODPRO = o que entra, CODMAP = o que sai, PRECUS 0)
-// e OT-S / OT-E na MESTOQUE com IDEPRO. NUMIDE = max+1, como o Lieto.
+// e OT-S / OT-E na MESTOQUE com IDEPRO. NUMIDE pelo GEN_PRODUCOES, como o Lieto.
 async function gravarOT(t: Conexao, m: Row, linhas: Linha[], codemp: number) {
   const s = linhas.find((l) => l.entsai === "S")!, e = linhas.find((l) => l.entsai === "E")!;
   for (let k = 0; ; k++) {
-    const n = num((await consultar(t, "select coalesce(max(numide), 0) + 1 n from producoes"))[0].N);
+    const n = await numeroProducao(t);
     try {
       await executar(t, `insert into producoes (numide, codpro, datpro, qntpro, codfun, qntbru, qntsuc, codmap, qntmap, pedent, baiest, numlot, obspro, retamo, denpro, datfab, numtan, codemp, precus, numpal, clanot, horpro, somcus)
         values (?, ?, ?, ?, ?, 0, 0, ?, ?, ?, 'S', '', ?, 'N', 0, ?, '', ?, 0, 0, 0, ?, 'N')`,

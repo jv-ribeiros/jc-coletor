@@ -77,3 +77,13 @@ export const num = (v: unknown) => (v == null ? 0 : Number(v));
 export const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 export const hoje = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
 export const dataDe = (s: string) => { const [a, m, d] = s.slice(0, 10).split("-").map(Number); return new Date(a, m - 1, d); };
+
+// PRODUCOES.NUMIDE (produção e transformação): o Lieto numera pelo GEN_PRODUCOES. Pula o número que já existir — produções antigas
+// gravadas com max+1 deixaram o generator para trás — e, ao pular, o generator avança junto e o Lieto também deixa de bater neles.
+export async function numeroProducao(t: Conexao) {
+  for (let k = 0; k < 100; k++) {
+    const n = num((await consultar(t, "select gen_id(gen_producoes, 1) n from rdb$database"))[0].N);
+    if (!(await consultar(t, "select first 1 numide from producoes where numide = ?", [n]))[0]) return n;
+  }
+  throw new Error("ERP: o GEN_PRODUCOES está muito atrás das produções gravadas. Avise o suporte.");
+}

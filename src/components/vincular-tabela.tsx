@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { EditorVinculo, type Alvo } from "@/components/vinculo";
-import { Button, cx, useConfirm, useToast } from "@/components/ui";
+import { Badge, Button, cx, useConfirm, useToast } from "@/components/ui";
 import { numero, porCodigo } from "@/components/movimentos";
 import { api, fq, type Row } from "@/lib/client";
 
@@ -75,7 +75,7 @@ export function TabelaVincular({ itens, lista, admin, mudou }: { itens: Row[]; l
             <td className="!whitespace-normal break-all tabular">{i.cProd}</td><td className="tabular">{i.ean || "—"}</td><td className="!whitespace-normal font-medium">{i.xProd}</td>
             <td className="text-right tabular">{i.notas}</td><td className="text-right tabular">{fq(i.qtd)}</td><td>{i.un}</td>
             <td className={cx("cel-edit", !!ed[k]?.p && "sujo")}><CelulaProduto lista={lista} valor={v.p} mudar={(p) => muda(i, { p })} pronto={() => setTimeout(() => { const e = refF.current.get(k); e?.focus(); e?.select(); }, 0)} dica={!ed[k] && i.sugestao ? "EAN" : ""} refInput={guarda(refP.current, k)} /></td>
-            <td className="!whitespace-normal font-medium">{v.p?.nompro || "—"}</td>
+            <td className="!whitespace-normal font-medium">{v.p?.nompro || "—"}{v.p?.ativo === false && <> <Badge v="ERRO">Inativo</Badge></>}</td>
             <td className={cx("cel-edit", !(numero(v.f) > 0) && "invalido")}><div className="flex items-center"><span className="shrink-0 pl-2 text-muted">1 {i.un} =</span><input ref={guarda(refF.current, k)} inputMode="decimal" className="!w-16 text-right tabular" value={v.f} onChange={(e) => muda(i, { f: e.target.value })} onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); salvar(i, n); } }} /><span className="text-muted">{v.p?.unipro || ""}</span></div></td>
             <td><div className="flex justify-end gap-1"><Button size="sm" loading={oc === k} disabled={!ok(i) || !!oc} onClick={() => salvar(i, n)}>Vincular</Button><Button size="sm" variant="secondary" disabled={!!oc} title="Mais de um produto sai do estoque" onClick={() => setKit({ emitente: i.emitente, cprod: i.cProd, un: i.un, xProd: i.xProd, produto: v.p, fator: v.f, kit: [], existe: false, chave: i.chave, n: i.n })}>Kit</Button>{admin && <Button size="sm" variant="ghost" disabled={!v.p || !!oc} title="Cadastrar como produto novo, usando o escolhido como modelo" onClick={() => novo(i)}>Novo</Button>}</div></td>
           </tr>); })}</tbody>

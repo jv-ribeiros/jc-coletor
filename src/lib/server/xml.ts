@@ -75,12 +75,19 @@ export const kitDe = (emitente: string, cprod: string, un: string) => db().prepa
 export async function resolver(c: Conexao, emitente: string, i: Item) {
   const dp = db().prepare("SELECT codpro, fator FROM xml_depara WHERE emitente = ? AND cprod = ? AND un = ?").get(emitente, i.cProd, i.un) as Row | undefined;
   if (!dp) return null;
-  const ler1 = async (cod: string, q: number) => { const p = (await consultar(c, "select codpro, nompro, unipro from produtos where codpro = ?", [cod]))[0]; return p ? { codpro: txt(p.CODPRO), nompro: txt(p.NOMPRO), unipro: txt(p.UNIPRO), qtd: q } : null; };
+  const ler1 = async (cod: string, q: number) => { const p = (await consultar(c, "select codpro, nompro, unipro, proati from produtos where codpro = ?", [cod]))[0]; return p ? { codpro: txt(p.CODPRO), nompro: txt(p.NOMPRO), unipro: txt(p.UNIPRO), ativo: txt(p.PROATI) !== "N", qtd: q } : null; };
   const p = await ler1(dp.codpro, r4(i.qtd * dp.fator));
   if (!p) return null;
   const kit = [] as NonNullable<Awaited<ReturnType<typeof ler1>>>[];
   for (const k of kitDe(emitente, i.cProd, i.un)) { const x = await ler1(k.codpro, r4(i.qtd * k.qtd)); if (!x) return null; kit.push(x); }
   return { ...p, fator: dp.fator as number, kit };
+}
+
+// Sugestão pelo EAN: o ativo, se houver um só; sem nenhum ativo, o inativo (marcado), para a pessoa ver que o produto existe mas está inativo
+async function pelaEan(c: Conexao, ean: string) {
+  const s = (await consultar(c, "select codpro, nompro, unipro, proati from produtos where codbar = ? or eantri = ?", [ean, ean])).map((p) => ({ codpro: txt(p.CODPRO), nompro: txt(p.NOMPRO), unipro: txt(p.UNIPRO), ativo: txt(p.PROATI) !== "N" }));
+  const at = s.filter((p) => p.ativo), l = at.length ? at : s;
+  return l.length === 1 ? l[0] : null;
 }
 
 export async function analisar(n: Nota) {
@@ -100,10 +107,7 @@ export async function analisar(n: Nota) {
     const itens = [] as Row[];
     for (const i of n.itens) {
       const produto = await resolver(c, n.emitente, i); let sugestao: Row | null = null;
-      if (!produto && i.ean) {
-        const s = await consultar(c, "select codpro, nompro, unipro from produtos where (codbar = ? or eantri = ?) and proati = 'S'", [i.ean, i.ean]);
-        if (s.length === 1) sugestao = { codpro: txt(s[0].CODPRO), nompro: txt(s[0].NOMPRO), unipro: txt(s[0].UNIPRO) };
-      }
+      if (!produto && i.ean) sugestao = await pelaEan(c, i.ean);
       itens.push({ ...i, produto, sugestao });
     }
     const falta = itens.filter((i) => !i.produto).length;
@@ -295,7 +299,8 @@ export function notas(q: URLSearchParams) {
       if (r.tipo === "nota") {
         const k = I.canalDe(r.nota), falta = r.nota.itens.filter((i) => !temVinculo(r.nota.emitente, i)).length;
         dest = r.nota.destNome; canal = k?.nome || r.nota.intermCnpj; ped = r.nota.pedidoMarket;
-        if (!motivo && x.status !== "IMPORTADA") motivo = [x.cancelada && "cancelada", falta && `${falta} item(ns) sem vínculo`, !k && "canal não configurado"].filter(Boolean).join(" · ");
+        if (x.status === "NO_LIETO") motivo = `já estava no Lieto (${x.no_lieto})`;
+        else if (!motivo && x.status !== "IMPORTADA") motivo = [x.cancelada && "cancelada", falta && `${falta} item(ns) sem vínculo`, !k && "canal não configurado"].filter(Boolean).join(" · ");
       }
     } catch { /* mostra a linha mesmo assim */ }
     return { ...x, dest, canal, ped, motivo };
@@ -307,7 +312,7 @@ export async function itensSemVinculo() {
   return comConexao(async (c) => {
     const aceitos = new Set((await empresasPorCnpj(c)).keys());
     const m = new Map<string, Row>(); let fora = 0;
-    for (const x of db().prepare("SELECT chave, conteudo FROM xmls WHERE status IS NOT 'IMPORTADA' AND chave NOT IN (SELECT chave FROM xml_cancelados) ORDER BY emissao DESC").all() as Row[]) {
+    for (const x of db().prepare("SELECT chave, conteudo FROM xmls WHERE (status IS NULL OR status = 'ERRO') AND chave NOT IN (SELECT chave FROM xml_cancelados) ORDER BY emissao DESC").all() as Row[]) {
       let r; try { r = ler(x.conteudo); } catch { continue; }
       if (r.tipo !== "nota") continue;
       if (!aceitos.has(r.nota.emitente) || r.nota.mod !== "55") { fora++; continue; }
@@ -320,10 +325,7 @@ export async function itensSemVinculo() {
     const itens: Row[] = [];
     for (const e of m.values()) {
       let sugestao = null;
-      if (e.ean) {
-        const s = await consultar(c, "select codpro, nompro, unipro from produtos where (codbar = ? or eantri = ?) and proati = 'S'", [e.ean, e.ean]);
-        if (s.length === 1) sugestao = { codpro: txt(s[0].CODPRO), nompro: txt(s[0].NOMPRO), unipro: txt(s[0].UNIPRO) };
-      }
+      if (e.ean) sugestao = await pelaEan(c, e.ean);
       itens.push({ ...e, notas: e.notas.size, sugestao });
     }
     return { itens: itens.sort((a, b) => b.notas - a.notas || a.xProd.localeCompare(b.xProd)), fora };
@@ -334,8 +336,8 @@ export async function vinculos() {
   const l = db().prepare("SELECT * FROM xml_depara ORDER BY em DESC").all() as Row[];
   return comConexao(async (c) => {
     const out: Row[] = [];
-    const nome = new Map<string, { nompro: string; unipro: string }>();
-    const ver = async (cod: string) => { if (!nome.has(cod)) { const p = (await consultar(c, "select nompro, unipro from produtos where codpro = ?", [cod]))[0]; nome.set(cod, { nompro: txt(p?.NOMPRO) || "(produto não existe mais)", unipro: txt(p?.UNIPRO) }); } return nome.get(cod)!; };
+    const nome = new Map<string, { nompro: string; unipro: string; ativo: boolean }>();
+    const ver = async (cod: string) => { if (!nome.has(cod)) { const p = (await consultar(c, "select nompro, unipro, proati from produtos where codpro = ?", [cod]))[0]; nome.set(cod, { nompro: txt(p?.NOMPRO) || "(produto não existe mais)", unipro: txt(p?.UNIPRO), ativo: !p || txt(p.PROATI) !== "N" }); } return nome.get(cod)!; };
     // descrição como veio na nota mais recente
     const desc = new Map<string, string>(), querem = new Set(l.map((x) => [x.emitente, x.cprod, x.un].join("|")));
     for (const n of db().prepare("SELECT conteudo FROM xmls ORDER BY emissao DESC").all() as Row[]) { if (desc.size >= querem.size) break; try { const r = ler(n.conteudo); if (r.tipo === "nota") for (const i of r.nota.itens) { const k = [r.nota.emitente, i.cProd, i.un].join("|"); if (querem.has(k) && !desc.has(k)) desc.set(k, i.xProd); } } catch { /* ignora */ } }
@@ -357,7 +359,7 @@ export async function detalhe(chave: string) {
   const a = await analisar(r.nota);
   if (db().prepare("SELECT 1 FROM xml_cancelados WHERE chave = ?").get(chave)) a.erros.unshift("Nota cancelada na SEFAZ.");
   a.erros.push(...(await I.pendencias(r.nota, x.conteudo)));
-  return { nota: r.nota, arquivo: x.arquivo, status: x.status as string | null, obs: x.obs as string | null, erroImportacao: x.erro as string | null, pedido: x.pedido as number | null, ...a };
+  return { nota: r.nota, arquivo: x.arquivo, status: x.status as string | null, obs: x.obs as string | null, erroImportacao: x.erro as string | null, pedido: x.pedido as number | null, noLieto: x.no_lieto as string | null, ...a };
 }
 export async function vincular(b: Row, u: Usuario) {
   const emitente = String(b.emitente || ""), cprod = String(b.cProd || ""), un = String(b.un || ""), codpro = String(b.codpro || "").trim(), fator = r4(b.fator);

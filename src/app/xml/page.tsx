@@ -29,7 +29,9 @@ export default function Pagina() {
   );
 }
 
-const SIT: Record<string, [string, string]> = { IMPORTADA: ["LANCADA", "Importada"], ERRO: ["ERRO", "Erro"], PENDENTE: ["PENDENTE", "Pendente"] };
+const SIT: Record<string, [string, string]> = { IMPORTADA: ["LANCADA", "Importada"], ERRO: ["ERRO", "Erro"], PENDENTE: ["PENDENTE", "Pendente"], NO_LIETO: ["LANCADA", "Já importada"] };
+// produto do Lieto inativo (proati = N): aparece ao lado do nome
+const Inativo = ({ p }: { p?: Row | null }) => (p?.ativo === false ? <> <Badge v="ERRO">Inativo</Badge></> : null);
 function Notas({ s, admin, mudou }: { s: Row; admin: boolean; mudou: () => void }) {
   const [d, setD] = useState<Row | null>(null), [pag, setPag] = useState(1), [por, setPor] = useState(25), [status, setStatus] = useState(""), [b, setB] = useState(""), [q, setQ] = useState(""), [sel, setSel] = useState(""); const toast = useToast();
   useEffect(() => { const t = setTimeout(() => { setQ(b); setPag(1); }, 350); return () => clearTimeout(t); }, [b]);
@@ -50,7 +52,7 @@ function Notas({ s, admin, mudou }: { s: Row; admin: boolean; mudou: () => void 
     }
     if (ok || rep) toast(`${ok} recebido(s)${rep ? `, ${rep} repetido(s)` : ""}.`); ler(); mudou();
   }
-  const filtros: [string, string][] = [["", "Todas"], ["PENDENTE", "Pendentes"], ["ERRO", "Com erro"], ["IMPORTADA", "Importadas"], ["CANCELADA", "Canceladas"]];
+  const filtros: [string, string][] = [["", "Todas"], ["PENDENTE", "Pendentes"], ["ERRO", "Com erro"], ["IMPORTADA", "Importadas"], ["NO_LIETO", "Já importadas"], ["CANCELADA", "Canceladas"]];
   return (
     <>
       {s.falhas.length > 0 && <Card className="mt-4 max-h-40 overflow-y-auto p-4 text-[13px]"><b>Arquivos com problema ({s.falhas.length})</b>{s.falhas.map((f: Row) => <div key={f.arquivo} className="text-rose-700">{f.arquivo}: {f.erro}</div>)}</Card>}
@@ -71,7 +73,7 @@ function Notas({ s, admin, mudou }: { s: Row; admin: boolean; mudou: () => void 
                   <td className="px-4 py-2.5">{n.dest || "—"}</td><td className="px-4 py-2.5">{n.ped || "—"}</td>
                   <td className="whitespace-nowrap px-4 py-2.5 text-right tabular">{frs(n.valor)}</td>
                   <td className="whitespace-nowrap px-4 py-2.5"><Badge v={cor}>{nome}</Badge>{n.cancelada ? <> <Badge v="CANCELADA">Cancelada</Badge></> : null}</td>
-                  <td className="px-4 py-2.5 tabular">{n.pedido ?? "—"}</td><td className="px-4 py-2.5 text-rose-700">{n.motivo}</td>
+                  <td className="px-4 py-2.5 tabular">{n.pedido ?? "—"}</td><td className={"px-4 py-2.5 " + (n.status === "NO_LIETO" ? "text-muted" : "text-rose-700")}>{n.motivo}</td>
                 </tr>); })}</tbody>
             </table>
           </div>
@@ -113,7 +115,7 @@ function Vinculados({ admin, versao, mudou }: { admin: boolean; versao: number; 
       <input className={inputCls} placeholder="Buscar por anúncio ou produto" value={b} onChange={(e) => setB(e.target.value)} />
       {!l.length && <p className="p-8 text-center text-sm text-muted">{v.length ? "Nenhum vínculo com essa busca." : "Nenhum item vinculado ainda."}</p>}
       {l.length > 0 && <div className="scroll-fino mt-3 overflow-x-auto"><table className="w-full min-w-[1200px] text-[13px]"><thead className="text-left text-[12px] text-muted"><tr className="border-b border-line">{["Código no anúncio", "Descrição no anúncio", "Un", "Código na nota", "Produto na nota", "Conversão", "Sai do estoque", "Por", "Em", ""].map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}</tr></thead>
-        <tbody>{itens.map((x) => <tr key={[x.emitente, x.cprod, x.un].join("|")} className="border-b border-line align-top last:border-0"><td className="px-3 py-2 tabular">{x.cprod}</td><td className="px-3 py-2 font-medium">{x.xProd || "—"}</td><td className="px-3 py-2">{x.un}</td><td className="px-3 py-2 tabular">{x.codpro}</td><td className="px-3 py-2">{x.nompro}</td><td className="whitespace-nowrap px-3 py-2 tabular">{fq(x.fator)} {x.unipro}</td><td className="px-3 py-2">{x.kit.length ? x.kit.map((k: Row) => <div key={k.codpro}>{fq(k.qtd)} × {k.nompro}</div>) : "O próprio"}</td><td className="px-3 py-2 text-muted">{x.por}</td><td className="whitespace-nowrap px-3 py-2 text-muted tabular">{fdata(x.em)}</td>
+        <tbody>{itens.map((x) => <tr key={[x.emitente, x.cprod, x.un].join("|")} className="border-b border-line align-top last:border-0"><td className="px-3 py-2 tabular">{x.cprod}</td><td className="px-3 py-2 font-medium">{x.xProd || "—"}</td><td className="px-3 py-2">{x.un}</td><td className="px-3 py-2 tabular">{x.codpro}</td><td className="px-3 py-2">{x.nompro}<Inativo p={x} /></td><td className="whitespace-nowrap px-3 py-2 tabular">{fq(x.fator)} {x.unipro}</td><td className="px-3 py-2">{x.kit.length ? x.kit.map((k: Row) => <div key={k.codpro}>{fq(k.qtd)} × {k.nompro}<Inativo p={k} /></div>) : "O próprio"}</td><td className="px-3 py-2 text-muted">{x.por}</td><td className="whitespace-nowrap px-3 py-2 text-muted tabular">{fdata(x.em)}</td>
           <td className="whitespace-nowrap px-3 py-2 text-right"><Button size="sm" variant="secondary" onClick={() => setAlvo({ emitente: x.emitente, cprod: x.cprod, un: x.un, xProd: x.xProd, produto: { codpro: x.codpro, nompro: x.nompro, unipro: x.unipro }, fator: String(x.fator).replace(".", ","), kit: x.kit, existe: true })}>Alterar</Button><Button size="sm" variant="ghost" onClick={() => remover(x)}>Remover</Button></td></tr>)}</tbody></table></div>}{controles}
       {alvo && <EditorVinculo a={alvo} lista={lista} admin={admin} fechar={() => setAlvo(null)} salvo={mudou} />}
       {dialogo}
@@ -154,7 +156,7 @@ function Detalhe({ chave, admin, mudou }: { chave: string; admin: boolean; mudou
       <h2 className="text-xl font-semibold">NF {n.numero} · série {n.serie}</h2>
       <div className="text-muted">{n.natOp} · emissão {fdata(n.emissao)} · emissor {n.verProc || "—"}<br />Intermediador: {n.intermediador || "não informado"} · Pedido: {n.pedidoMarket || "—"}</div>
       <div>{n.destNome || "Sem destinatário"} · {n.destCidade}/{n.destUf}<br /><span className="text-muted">{d.cliente ? `Cliente ${d.cliente.codcli} no Lieto` : "Cliente ainda não cadastrado no Lieto"}</span></div>
-      {d.status === "IMPORTADA" ? <p className="rounded-xl bg-brand-50 p-3 text-brand-800">Importada: pedido {d.pedido} no Lieto.</p> : d.erros.length ? <ul className="list-disc rounded-xl bg-rose-50 py-3 pl-8 pr-3 text-rose-800">{d.erros.map((e: string) => <li key={e}>{e}</li>)}</ul> : <div className="space-y-3 rounded-xl bg-brand-50 p-3 text-brand-800"><Observacao valor={obs ?? d.obs ?? ""} mudar={setObs} /><Button loading={oc} onClick={importar}>Importar no Lieto</Button></div>}
+      {d.status === "IMPORTADA" ? <p className="rounded-xl bg-brand-50 p-3 text-brand-800">Importada: pedido {d.pedido} no Lieto.</p> : d.status === "NO_LIETO" ? <p className="rounded-xl bg-brand-50 p-3 text-brand-800">Já importada: esta nota já estava no Lieto ({d.noLieto}), lançada fora desta tela. Não precisa fazer nada.</p> : d.erros.length ? <ul className="list-disc rounded-xl bg-rose-50 py-3 pl-8 pr-3 text-rose-800">{d.erros.map((e: string) => <li key={e}>{e}</li>)}</ul> : <div className="space-y-3 rounded-xl bg-brand-50 p-3 text-brand-800"><Observacao valor={obs ?? d.obs ?? ""} mudar={setObs} /><Button loading={oc} onClick={importar}>Importar no Lieto</Button></div>}
       {d.status === "IMPORTADA" && d.obs && <p className="whitespace-pre-wrap"><b>Observação</b><br />{d.obs}</p>}
       {d.erroImportacao && <p className="text-rose-700">Último erro: {d.erroImportacao}</p>}
       {d.itens.map((i: Row) => <ItemXml key={i.n} i={i} emitente={n.emitente} lista={lista} mudou={() => { ler(); mudou(); }} chave={chave} admin={admin} />)}
@@ -170,9 +172,9 @@ function ItemXml({ i, emitente, lista, mudou, chave, admin }: { i: Row; emitente
   return (
     <div className="rounded-xl p-3 ring-1 ring-line">
       <div className="flex justify-between gap-3"><span><b>{i.xProd}</b><span className="block text-[12px] text-muted">código no XML {i.cProd} · EAN {i.ean || "—"} · CFOP {i.cfop}</span></span><span className="tabular">{fq(i.qtd)} {i.un} × {frs(i.vUn)}</span></div>
-      {i.produto ? <div className="mt-2 flex justify-between gap-3 text-brand-800"><span>→ {i.produto.codpro} {i.produto.nompro}: {fq(i.produto.qtd)} {i.produto.unipro}{i.produto.kit.length > 0 && <span className="block">Sai do estoque: {resumoKit(i.produto.kit)}</span>}</span><button className="shrink-0 underline" onClick={() => setAlvo({ emitente, cprod: i.cProd, un: i.un, xProd: i.xProd, produto: i.produto, fator: String(i.produto.fator).replace(".", ","), kit: i.produto.kit.map((k: Row) => ({ ...k, qtd: Math.round((k.qtd / i.qtd) * 1e4) / 1e4 })), existe: true })}>Alterar</button></div> : (
+      {i.produto ? <div className="mt-2 flex justify-between gap-3 text-brand-800"><span>→ {i.produto.codpro} {i.produto.nompro}: {fq(i.produto.qtd)} {i.produto.unipro}<Inativo p={i.produto} />{i.produto.kit.length > 0 && <span className="block">Sai do estoque: {resumoKit(i.produto.kit)}{i.produto.kit.filter((k: Row) => k.ativo === false).map((k: Row) => <span key={k.codpro} className="block text-rose-700">{k.codpro} {k.nompro} está inativo</span>)}</span>}</span><button className="shrink-0 underline" onClick={() => setAlvo({ emitente, cprod: i.cProd, un: i.un, xProd: i.xProd, produto: i.produto, fator: String(i.produto.fator).replace(".", ","), kit: i.produto.kit.map((k: Row) => ({ ...k, qtd: Math.round((k.qtd / i.qtd) * 1e4) / 1e4 })), existe: true })}>Alterar</button></div> : (
         <div className="mt-2 space-y-2">{!p ? <BuscaProduto lista={lista} escolher={setP} /> : <>
-          <div className="flex justify-between"><span>→ {p.codpro} {p.nompro}{i.sugestao?.codpro === p.codpro ? " (sugerido pelo EAN)" : ""}</span><button className="underline" onClick={() => setP(null)}>Trocar</button></div>
+          <div className="flex justify-between"><span>→ {p.codpro} {p.nompro}{i.sugestao?.codpro === p.codpro ? " (sugerido pelo EAN)" : ""}<Inativo p={p} /></span><button className="underline" onClick={() => setP(null)}>Trocar</button></div>
           <div className="flex items-center gap-2"><span>1 {i.un} do XML =</span><input className={campo + " !w-24"} value={f} onChange={(e) => setF(e.target.value)} /><span>{p.unipro}</span><Button size="sm" disabled={!(numero(f) > 0)} onClick={ok}>Vincular</Button><Button size="sm" variant="secondary" onClick={() => setAlvo({ emitente, cprod: i.cProd, un: i.un, xProd: i.xProd, produto: p, fator: f, kit: [], existe: false, chave, n: i.n })}>Kit</Button>{admin && <Button size="sm" variant="secondary" onClick={cadastrar}>Cadastrar novo usando este como modelo</Button>}</div></>}</div>
       )}
       {alvo && <EditorVinculo a={alvo} lista={lista} admin={admin} fechar={() => setAlvo(null)} salvo={mudou} />}

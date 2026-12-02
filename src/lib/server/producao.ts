@@ -16,7 +16,7 @@ import * as ddl from "./ddl";
 import * as erp from "./erp";
 import { adicionais, cods, fatores, palete } from "./cadastro";
 import { limparObs, obsErp, Erro, agora, evento, r4, r6, type Usuario } from "./comum";
-import { comConexao, consultar, dataDe, emTransacao, executar, num, txt } from "./fb";
+import { comConexao, consultar, dataDe, emTransacao, executar, num, numeroProducao, txt } from "./fb";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 export type Insumo = { codpro: string; nompro: string; unipro: string; qntcon: number; qntven: number; qtd: number; custo: number; precus: number; saldo?: number | null };
@@ -139,7 +139,7 @@ export async function lancar(id: number, u: Usuario) {
       const obspro = `${MARCA(p.uid)} ${obsErp(p.obs, 100)}`.trim().slice(0, 100);
       let numide = 0;
       for (let tentativa = 0; ; tentativa++) {
-        numide = num((await consultar(t, "select coalesce(max(numide), 0) + 1 n from producoes"))[0].N);
+        numide = await numeroProducao(t);
         try {
           await executar(t, `insert into producoes (numide, codpro, datpro, qntpro, codfun, qntbru, qntsuc, qntmap, pedent, baiest, numlot, obspro,
               retamo, denpro, datfab, numtan, codemp, precus, numpal, clanot, horpro, somcus)
@@ -147,7 +147,7 @@ export async function lancar(id: number, u: Usuario) {
             [numide, p.codpro, datpro, p.qtd, p.codfun, pedent, p.lote || "", obspro, datpro, codemp, custo, hora]);
           break;
         } catch (e) {
-          // o Lieto também usa max+1: se alguém pegou o mesmo número no mesmo instante, tenta o próximo
+          // número já usado (gravado por fora entre a consulta e o insert): tenta o próximo do generator
           if (tentativa < 4 && /PRIMARY|UNIQUE|duplicate/i.test((e as Error).message)) continue;
           throw e;
         }

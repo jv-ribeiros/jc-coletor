@@ -14,7 +14,7 @@ export async function register() {
   // pasta de XML (com subpastas): lê a cada 10 s (sem pasta definida, não faz nada)
   const xml = await import("@/lib/server/xml");
   const imp = await import("@/lib/server/xmlimport");
-  setInterval(() => { xml.varrer().catch((e) => console.error("[XML]", e)).then(() => imp.processar()).catch((e) => console.error("[XML]", e)); }, 10_000).unref?.();
+  setInterval(() => { xml.varrer().catch((e) => console.error("[XML]", e)).then(() => imp.conferirNoLieto()).catch((e) => console.error("[XML]", e)).then(() => imp.processar()).catch((e) => console.error("[XML]", e)); }, 10_000).unref?.();
   // reconfere a cada 10 minutos (alguém pode atualizar o Lieto com o sistema no ar)
   setInterval(() => ddl.verificar().catch(() => {}), 10 * 60_000).unref?.();
 }

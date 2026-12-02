@@ -1,5 +1,5 @@
 // Impressoras (Sistema › Impressoras) e o adesivo de volume — design/pages/impressoras_v1.html.
-// O servidor monta a etiqueta pronta em ZPL e manda:
+// O servidor monta a etiqueta (desenho em mm) e manda em ZPL, ou pelo driver do Windows (tipo DRIVER: Elgin, Argox...):
 //   PC   = a Zebra no USB de outro computador, compartilhada no Windows dele: copy /b para \\PC\fila (o PC só repassa; precisa estar ligado).
 //   REDE = impressora com IP: direto na porta (9100).
 // Senha de PC nunca vai para o banco: fica no cofre do Windows do usuário do serviço (DPAPI em servico\rede\<pc>.bin e Gerenciador de
@@ -14,7 +14,7 @@ import { Erro, agora, evento, type Usuario } from "./comum";
 import { comConexao, consultar, num, txt } from "./fb";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-type Config = { nome: string; onde: "PC" | "REDE"; pc: string; fila: string; ip: string; porta: number; tipo: "ZPL" | "A4"; dpi: number; largura: number; altura: number };
+type Config = { nome: string; onde: "PC" | "REDE"; pc: string; fila: string; ip: string; porta: number; tipo: "ZPL" | "DRIVER" | "A4"; dpi: number; largura: number; altura: number };
 export type Impressora = Config & { id: number; ultimo_em: string | null; ultimo_ok: number | null; ultimo_msg: string | null };
 
 const servico = () => `${os.hostname()}\\${os.userInfo().username}`;
@@ -49,7 +49,8 @@ const NOME_PC = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 function validar(b: Row): Config {
   const nome = String(b.nome || "").trim().slice(0, 60);
   if (!nome) throw new Erro("Dê um nome à impressora.");
-  const onde = b.onde === "REDE" ? "REDE" : "PC", tipo = b.tipo === "A4" ? "A4" : "ZPL";
+  const onde = b.onde === "REDE" ? "REDE" : "PC", tipo = b.tipo === "A4" ? "A4" : b.tipo === "DRIVER" ? "DRIVER" : "ZPL";
+  if (tipo === "DRIVER" && onde !== "PC") throw new Erro("Pelo driver, a impressora precisa estar compartilhada num computador.");
   let pc = "", fila = "", ip = "", porta = 9100;
   if (onde === "PC") {
     pc = String(b.pc || "").trim().replace(/^\\+/, "").toUpperCase(); fila = String(b.fila || "").trim();
@@ -61,7 +62,7 @@ function validar(b: Row): Config {
     if (porta < 1 || porta > 65535) throw new Erro("Porta inválida.");
   }
   const dpi = [203, 300, 600].includes(Number(b.dpi)) ? Number(b.dpi) : 203, largura = Number(b.largura) || 100, altura = Number(b.altura) || 62;
-  if (tipo === "ZPL" && (largura < 30 || largura > 120 || altura < 20 || altura > 200)) throw new Erro("Tamanho da etiqueta fora do normal (largura de 30 a 120 mm, altura de 20 a 200 mm).");
+  if (tipo !== "A4" && (largura < 30 || largura > 120 || altura < 20 || altura > 200)) throw new Erro("Tamanho da etiqueta fora do normal (largura de 30 a 120 mm, altura de 20 a 200 mm).");
   return { nome, onde, pc, fila, ip, porta, tipo, dpi, largura, altura };
 }
 
@@ -78,7 +79,7 @@ export async function salvar(b: Row, u: Usuario) {
   if (id) { lerImp(id); db().prepare("UPDATE impressoras SET nome=?, onde=?, pc=?, fila=?, ip=?, porta=?, tipo=?, dpi=?, largura=?, altura=?, por=?, em=? WHERE id = ?").run(...campos, id); }
   else {
     novo = Number(db().prepare("INSERT INTO impressoras (nome, onde, pc, fila, ip, porta, tipo, dpi, largura, altura, por, em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run(...campos).lastInsertRowid);
-    if (v.tipo === "ZPL" && !adesivoCfg().impressora) gravarAdesivo({ impressora: novo, auto: adesivoCfg().auto }); // a 1ª Zebra já vira a do adesivo
+    if (v.tipo !== "A4" && !adesivoCfg().impressora) gravarAdesivo({ impressora: novo, auto: adesivoCfg().auto }); // a 1ª de etiqueta já vira a do adesivo
   }
   evento("impressao", novo, u, id ? "ALTEROU IMPRESSORA" : "CADASTROU IMPRESSORA", `${v.nome} · ${caminho(v)}`);
   return lista();
@@ -92,7 +93,7 @@ export function excluir(id: number, u: Usuario) {
 }
 export function salvarAdesivo(b: Row, u: Usuario) {
   const imp = Number(b.impressora) || null;
-  if (imp && lerImp(imp).tipo !== "ZPL") throw new Erro("O adesivo sai em impressora de etiqueta (Zebra).");
+  if (imp && lerImp(imp).tipo === "A4") throw new Erro("O adesivo sai em impressora de etiqueta.");
   gravarAdesivo({ impressora: imp, auto: b.auto !== false });
   evento("impressao", imp || 0, u, "ADESIVO DE VOLUME", { impressora: imp, auto: b.auto !== false });
   return lista();
@@ -101,7 +102,8 @@ export function salvarAdesivo(b: Row, u: Usuario) {
 // ---------- Windows: impressoras compartilhadas de um PC e o cofre da senha (PowerShell, segredo só pelo stdin) ----------
 const PS = String.raw`$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$d = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$ms = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($ms)
+$d = [Text.Encoding]::UTF8.GetString($ms.ToArray()) | ConvertFrom-Json
 Add-Type -AssemblyName System.Security
 Add-Type -Language CSharp -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Collections.Generic;
@@ -140,27 +142,33 @@ if ($d.acao -eq 'procurar') {
   if ($c -ne 0) { $r.mensagem = Msg $c } else { $f = @(); for ($i = 0; $i -lt $l.Count; $i += 2) { $f += @{ nome = $l[$i]; obs = $l[$i + 1] } }; $r.filas = $f }
 } elseif ($d.acao -eq 'acesso') {
   $alvo = '\\' + $d.pc + '\IPC$'
-  $c = [JcImp]::Ligar($alvo, $d.usuario, $d.senha)
-  if ($c -eq 1219) { [JcImp]::Desligar($alvo); $c = [JcImp]::Ligar($alvo, $d.usuario, $d.senha) }
+  # tenta cada forma do usuario (PC\usuario, usuario puro) ate uma passar; so segue para a proxima se a recusa for de usuario/senha
+  foreach ($u in @($d.usuarios)) {
+    $c = [JcImp]::Ligar($alvo, $u, $d.senha)
+    if ($c -eq 1219) { [JcImp]::Desligar($alvo); $c = [JcImp]::Ligar($alvo, $u, $d.senha) }
+    $usr = $u
+    if (@(5, 86, 1326) -notcontains $c) { break }
+  }
   if ($c -ne 0 -and $c -ne 1219) { $r.codigo = $c; $r.mensagem = Msg $c }
   else {
+    $r.usuario = $usr
     New-Item -ItemType Directory -Force $d.pasta | Out-Null
-    $b = [Text.Encoding]::UTF8.GetBytes($d.usuario + [char]10 + $d.senha)
+    $b = [Text.Encoding]::UTF8.GetBytes($usr + [char]10 + $d.senha)
     [IO.File]::WriteAllBytes((Join-Path $d.pasta ($d.pc.ToLower() + '.bin')), [Security.Cryptography.ProtectedData]::Protect($b, $null, 'CurrentUser'))
-    $g = [JcImp]::Guardar($d.pc, $d.usuario, $d.senha)
+    $g = [JcImp]::Guardar($d.pc, $usr, $d.senha)
     if ($g -ne 0) { $r.aviso = 'O Gerenciador de Credenciais nao aceitou: ' + (Msg $g) }
     if ($c -eq 1219) { $r.aviso = 'Ja havia uma conexao aberta com ' + $d.pc + ', entao a senha foi guardada sem testar.' }
   }
 }
 $r | ConvertTo-Json -Compress -Depth 4
 `;
-function powershell(dados: Row): Promise<Row> {
+function powershell(dados: Row, script = PS, ms = 40000): Promise<Row> {
   if (process.platform !== "win32") return Promise.reject(new Erro("Impressora compartilhada só funciona com o servidor no Windows."));
   return new Promise((ok, falha) => {
-    const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(PS, "utf16le").toString("base64")], { windowsHide: true });
+    const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true });
     let out = "", err = "";
     p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (err += d));
-    const t = setTimeout(() => p.kill(), 40000);
+    const t = setTimeout(() => p.kill(), ms);
     p.on("error", (e) => { clearTimeout(t); falha(new Erro(`Não consegui abrir o PowerShell: ${e.message}`)); });
     p.on("close", () => {
       clearTimeout(t);
@@ -185,9 +193,16 @@ export async function acesso(b: Row, u: Usuario) {
   let usuario = String(b.usuario || "").trim();
   if (!NOME_PC.test(pc)) throw new Erro("Nome do computador inválido.");
   if (!usuario || !senha) throw new Erro("Informe o usuário e a senha daquele computador.");
-  if (!/[\\@]/.test(usuario)) usuario = `${pc}\\${usuario}`;
-  const r = await powershell({ acao: "acesso", pc, usuario, senha, pasta: path.join(process.cwd(), "servico", "rede") });
-  if (r.codigo) throw new Erro(`${pc} recusou: ${r.mensagem || `erro ${r.codigo}`} Nada foi guardado.`);
+  // sem domínio: PC\usuario (conta local daquele PC) e, se recusar, o usuário puro, como o Explorer manda.
+  // Com IP no lugar do nome, "192.168.0.181\usuario" não é um domínio que o Windows conheça: aí vai só o usuário puro.
+  const ip = /^\d{1,3}(\.\d{1,3}){3}$/.test(pc);
+  const usuarios = /[\\@]/.test(usuario) ? [usuario] : ip ? [usuario] : [`${pc}\\${usuario}`, usuario];
+  const r = await powershell({ acao: "acesso", pc, usuarios, senha, pasta: path.join(process.cwd(), "servico", "rede") });
+  if (r.codigo) {
+    const dica = SENHA.has(r.codigo) ? ` Se aquele computador entra com conta Microsoft (e-mail), use o e-mail e a senha da conta, não o PIN.` : "";
+    throw new Erro(`${pc} recusou: ${r.mensagem || `erro ${r.codigo}`} Nada foi guardado.${dica}`);
+  }
+  usuario = String(r.usuario || usuario);
   evento("impressao", 0, u, "GUARDOU ACESSO A COMPUTADOR", `${pc} · ${usuario}`); // a senha não vai para o registro
   return { ...(await procurar(pc)), aviso: r.aviso || "" };
 }
@@ -212,8 +227,65 @@ const copiar = (arq: string, destino: string) => new Promise<void>((ok, falha) =
   execFile("cmd.exe", ["/d", "/c", "copy", "/b", arq, destino], { windowsHide: true, timeout: 45000, encoding: "buffer" }, (e, out, err) =>
     (e ? falha(new Error((oem(err as Buffer) + " " + oem(out as Buffer)).replace(/\s+/g, " ").trim() || e.message)) : ok())));
 
-async function enviar(i: Config, conteudo: string) {
-  const buf = Buffer.from(conteudo, "utf8");
+// Pelo driver: o Windows do servidor desenha cada etiqueta numa página do tamanho dela e manda para a fila compartilhada,
+// como qualquer programa. O servidor precisa ter o driver daquela impressora (instala uma vez ao abrir \\PC e clicar nela).
+const PS_DRIVER = String.raw`$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$ms = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($ms)
+$d = [Text.Encoding]::UTF8.GetString($ms.ToArray()) | ConvertFrom-Json
+$r = @{ codigo = 0 }
+try {
+  Add-Type -AssemblyName System.Drawing
+  $doc = New-Object Drawing.Printing.PrintDocument
+  $doc.PrinterSettings.PrinterName = $d.fila
+  if (-not $doc.PrinterSettings.IsValid) { $r.codigo = 1 }
+  else {
+    $doc.PrintController = New-Object Drawing.Printing.StandardPrintController
+    $doc.DocumentName = $d.nome
+    $doc.DefaultPageSettings.PaperSize = New-Object Drawing.Printing.PaperSize('Lieto', [int][Math]::Round($d.largura / 0.254), [int][Math]::Round($d.altura / 0.254))
+    $doc.DefaultPageSettings.Margins = New-Object Drawing.Printing.Margins(0, 0, 0, 0)
+    $doc.DefaultPageSettings.Landscape = $false
+    $fam = 'Arial'; if ((New-Object Drawing.Text.InstalledFontCollection).Families.Name -contains 'Arial Narrow') { $fam = 'Arial Narrow' }
+    $script:n = 0
+    $doc.add_PrintPage({ param($s, $e)
+      $g = $e.Graphics
+      $g.PageUnit = [Drawing.GraphicsUnit]::Millimeter
+      $g.TranslateTransform([single](-$e.PageSettings.HardMarginX * 0.254), [single](-$e.PageSettings.HardMarginY * 0.254))
+      $g.TextRenderingHint = [Drawing.Text.TextRenderingHint]::SingleBitPerPixelGridFit
+      foreach ($p in @($d.etiquetas[$script:n])) {
+        if ($p.k -eq 'r') {
+          if ($p.b * 2 -ge [Math]::Min($p.w, $p.h)) { $g.FillRectangle([Drawing.Brushes]::Black, [single]$p.x, [single]$p.y, [single]$p.w, [single]$p.h) }
+          else { $pen = New-Object Drawing.Pen([Drawing.Color]::Black, [single]$p.b); $g.DrawRectangle($pen, [single]($p.x + $p.b / 2), [single]($p.y + $p.b / 2), [single]($p.w - $p.b), [single]($p.h - $p.b)); $pen.Dispose() }
+        } else {
+          $f = New-Object Drawing.Font($fam, [single]($p.h * 0.86), [Drawing.FontStyle]::Bold, [Drawing.GraphicsUnit]::Millimeter)
+          $sf = [Drawing.StringFormat]::GenericTypographic.Clone()
+          $sf.FormatFlags = [Drawing.StringFormatFlags]::LineLimit
+          if ($p.l -le 1) { $sf.FormatFlags = $sf.FormatFlags -bor [Drawing.StringFormatFlags]::NoWrap }
+          $sf.Trimming = [Drawing.StringTrimming]::Character
+          if ($p.al -eq 'C') { $sf.Alignment = [Drawing.StringAlignment]::Center }
+          $br = [Drawing.Brushes]::Black; if ($p.inv) { $br = [Drawing.Brushes]::White }
+          $g.DrawString([string]$p.s, $f, $br, (New-Object Drawing.RectangleF([single]$p.x, [single]$p.y, [single]$p.w, [single]($p.h * $p.l * 1.15))), $sf)
+          $f.Dispose(); $sf.Dispose()
+        }
+      }
+      $script:n++
+      $e.HasMorePages = $script:n -lt @($d.etiquetas).Count
+    })
+    $doc.Print()
+  }
+} catch { $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }; $r.codigo = 2; $r.mensagem = $x.Message }
+$r | ConvertTo-Json -Compress -Depth 4
+`;
+async function porDriver(i: Config, ds: Desenho[], nome: string) {
+  if (!(await alcanca(i.pc, 445, 4000))) throw new Erro(`${i.pc} não respondeu. O computador da impressora está ligado e na rede?`);
+  const r = await powershell({ fila: caminho(i), nome, largura: i.largura, altura: i.altura, etiquetas: ds }, PS_DRIVER, 90000);
+  if (r.codigo === 1) throw new Erro(`O servidor não tem o driver de ${caminho(i)}. No servidor, entre com um administrador, abra \\\\${i.pc} no Explorer e dê dois cliques na impressora ${i.fila}: o Windows instala o driver. Depois teste de novo.`);
+  if (r.codigo) throw new Erro(`O Windows não imprimiu em ${caminho(i)}: ${r.mensagem || "erro"}`);
+}
+
+async function enviar(i: Config, ds: Desenho[], nome = "Lieto") {
+  if (i.tipo === "DRIVER") return porDriver(i, ds, nome);
+  const buf = Buffer.from(zpl(i, ds), "utf8");
   if (i.onde === "REDE") return enviarRede(i.ip, i.porta, buf);
   if (!(await alcanca(i.pc, 445, 4000))) throw new Erro(`${i.pc} não respondeu. O computador da impressora está ligado e na rede?`);
   const arq = path.join(os.tmpdir(), `jc-impressao-${process.pid}-${Date.now()}.zpl`);
@@ -233,56 +305,60 @@ function registrar(i: Impressora | null, nome: string, oque: string, n: number, 
   if (i) db().prepare("UPDATE impressoras SET ultimo_em = ?, ultimo_ok = ?, ultimo_msg = ? WHERE id = ?").run(agora(), erro ? 0 : 1, erro || oque, i.id);
 }
 
-// ---------- ZPL ----------
-// medidas em mm, convertidas para pontos pela resolução; fonte 0 (a escalável que toda Zebra tem), ^CI28 = UTF-8
+// ---------- desenho da etiqueta ----------
+// Em mm, uma lista de peças (texto e caixa). Vira ZPL para a Zebra, ou o driver do Windows desenha (Elgin, Argox, qualquer uma).
+type Peca = { k: "t"; x: number; y: number; h: number; w: number; s: string; l: number; al: "L" | "C"; inv: boolean } | { k: "r"; x: number; y: number; w: number; h: number; b: number; r: number };
+type Desenho = Peca[];
 const zs = (s: string) => s.replace(/[\^~\\]/g, " ").replace(/\s+/g, " ").trim();
 const LARG = 0.58; // largura média de uma letra da fonte 0, em alturas
-function etiqueta(i: Config, corpo: (d: (mm: number) => number) => string) {
-  const d = (mm: number) => Math.max(1, Math.round((mm * i.dpi) / 25.4));
-  return `^XA^CI28^PW${d(i.largura)}^LL${d(i.altura)}^LH0,0${corpo(d)}^XZ\n`;
-}
-const texto = (d: (mm: number) => number, x: number, y: number, h: number, larg: number, s: string, linhas = 1, al = "L", inverso = false) =>
-  `^FO${d(x)},${d(y)}${inverso ? "^FR" : ""}^A0N,${d(h)},${d(h)}^FB${d(larg)},${linhas},0,${al},0^FD${s}^FS`;
+const texto = (x: number, y: number, h: number, larg: number, s: string, linhas = 1, al: "L" | "C" = "L", inverso = false): Peca => ({ k: "t", x, y, h, w: larg, s, l: linhas, al, inv: inverso });
+// b = espessura da borda; b do tamanho da caixa = caixa cheia (preta). r = canto arredondado (0 a 8, como no ZPL)
+const caixa = (x: number, y: number, w: number, h: number, b: number, r = 1): Peca => ({ k: "r", x, y, w, h, b, r });
 // a maior letra que cabe; se nem a menor couber, corta
 function caber(s: string, larg: number, alturas: number[], linhas: number) {
   const h = alturas.find((a) => s.length * LARG * a <= larg * linhas) ?? alturas[alturas.length - 1];
   return { h, s: s.slice(0, Math.floor((larg * linhas) / (LARG * h))) };
 }
+// ZPL: mm convertidos para pontos pela resolução; fonte 0 (a escalável que toda Zebra tem), ^CI28 = UTF-8
+function zpl(i: Config, ds: Desenho[]) {
+  const d = (mm: number) => Math.max(1, Math.round((mm * i.dpi) / 25.4));
+  return ds.map((pecas) => `^XA^CI28^PW${d(i.largura)}^LL${d(i.altura)}^LH0,0${pecas.map((p) => p.k === "r"
+    ? `^FO${d(p.x)},${d(p.y)}^GB${d(p.w)},${d(p.h)},${d(p.b)},B,${p.r}^FS`
+    : `^FO${d(p.x)},${d(p.y)}${p.inv ? "^FR" : ""}^A0N,${d(p.h)},${d(p.h)}^FB${d(p.w)},${p.l},0,${p.al},0^FD${p.s}^FS`).join("")}^XZ\n`).join("");
+}
 
 type Adesivo = { pedido: number; volumes: number; empresa: string; razao: string; cidadeEmp: string; cliente: string; endereco: string; cidade: string };
 // o desenho da foto: cabeçalho da empresa numa caixa, cliente, endereço, documento, o volume em branco na caixa preta e a cidade grande
-function adesivoZpl(i: Config, a: Adesivo, vol: number, total: number) {
-  const L = i.largura, A = i.altura, m = 2.5, w = L - 2 * m;
-  return etiqueta(i, (d) => {
-    let z = `^FO${d(m)},${d(m)}^GB${d(w)},${d(15)},${d(0.5)},B,1^FS`;
-    const e = caber(zs(a.empresa).toUpperCase(), w - 4, [4.6, 4, 3.4], 1);
-    z += texto(d, m + 2, m + 2, e.h, w - 4, e.s);
-    z += texto(d, m + 2, m + 7.6, 2.6, w - 4, caber(zs(a.razao).toUpperCase(), w - 4, [2.6], 1).s);
-    z += texto(d, m + 2, m + 11, 2.6, w - 4, caber(zs(a.cidadeEmp).toUpperCase(), w - 4, [2.6], 1).s);
-    let y = m + 16.2;
-    z += texto(d, m, y, 2.3, w, "CLIENTE"); y += 2.8;
-    const c1 = a.cliente.length * LARG * 3.9 <= w ? { h: 3.9, s: a.cliente, l: 1 } : { ...caber(a.cliente, w, [3.3, 3], 2), l: 2 };
-    z += texto(d, m, y, c1.h, w, c1.s, c1.l); y += c1.l * c1.h * 1.05 + 0.8;
-    z += texto(d, m, y, 2.3, w, "ENDEREÇO"); y += 2.8;
-    const e1 = a.endereco.length * LARG * 3.2 <= w ? { h: 3.2, s: a.endereco, l: 1 } : { ...caber(a.endereco, w, [2.7, 2.4], 2), l: 2 };
-    z += texto(d, m, y, e1.h, w, e1.s, e1.l);
-    const cid = caber(a.cidade, w, [5.8, 5, 4.4, 3.8], 1), yc = A - m - cid.h;
-    z += texto(d, m, yc, cid.h, w, cid.s);
-    const bh = 15, bw = 30, by = yc - 1 - bh, vs = `${vol}/${total}`, v = caber(vs, bw - 2, [12, 10, 8.5, 7, 6], 1);
-    z += `^FO${d(L - m - bw)},${d(by)}^GB${d(bw)},${d(bh)},${d(bh)},B,1^FS`;
-    z += texto(d, L - m - bw, by + (bh - v.h) / 2 + v.h * 0.1, v.h, bw, vs, 1, "C", true);
-    z += texto(d, m, by + bh - 8.6 - 2.8, 2.3, w - bw - 2, "DOCUMENTO");
-    z += texto(d, m, by + bh - 8.6, 8.6, w - bw - 2, String(a.pedido));
-    return z;
-  });
+function adesivo(i: Config, a: Adesivo, vol: number, total: number): Desenho {
+  const L = i.largura, A = i.altura, m = 2.5, w = L - 2 * m, z: Desenho = [];
+  z.push(caixa(m, m, w, 15, 0.5));
+  const e = caber(zs(a.empresa).toUpperCase(), w - 4, [4.6, 4, 3.4], 1);
+  z.push(texto(m + 2, m + 2, e.h, w - 4, e.s));
+  z.push(texto(m + 2, m + 7.6, 2.6, w - 4, caber(zs(a.razao).toUpperCase(), w - 4, [2.6], 1).s));
+  z.push(texto(m + 2, m + 11, 2.6, w - 4, caber(zs(a.cidadeEmp).toUpperCase(), w - 4, [2.6], 1).s));
+  let y = m + 16.2;
+  z.push(texto(m, y, 2.3, w, "CLIENTE")); y += 2.8;
+  const c1 = a.cliente.length * LARG * 3.9 <= w ? { h: 3.9, s: a.cliente, l: 1 } : { ...caber(a.cliente, w, [3.3, 3], 2), l: 2 };
+  z.push(texto(m, y, c1.h, w, c1.s, c1.l)); y += c1.l * c1.h * 1.05 + 0.8;
+  z.push(texto(m, y, 2.3, w, "ENDEREÇO")); y += 2.8;
+  const e1 = a.endereco.length * LARG * 3.2 <= w ? { h: 3.2, s: a.endereco, l: 1 } : { ...caber(a.endereco, w, [2.7, 2.4], 2), l: 2 };
+  z.push(texto(m, y, e1.h, w, e1.s, e1.l));
+  const cid = caber(a.cidade, w, [5.8, 5, 4.4, 3.8], 1), yc = A - m - cid.h;
+  z.push(texto(m, yc, cid.h, w, cid.s));
+  const bh = 15, bw = 30, by = yc - 1 - bh, vs = `${vol}/${total}`, v = caber(vs, bw - 2, [12, 10, 8.5, 7, 6], 1);
+  z.push(caixa(L - m - bw, by, bw, bh, bh));
+  z.push(texto(L - m - bw, by + (bh - v.h) / 2 + v.h * 0.1, v.h, bw, vs, 1, "C", true));
+  z.push(texto(m, by + bh - 8.6 - 2.8, 2.3, w - bw - 2, "DOCUMENTO"));
+  z.push(texto(m, by + bh - 8.6, 8.6, w - bw - 2, String(a.pedido)));
+  return z;
 }
-const testeZpl = (i: Config) => etiqueta(i, (d) => {
+function teste_(i: Config): Desenho {
   const meio = i.altura / 2, quando = agora().slice(0, 16).split(" ").map((x, k) => (k ? x : `${x.slice(8, 10)}/${x.slice(5, 7)}`)).join(" ");
-  return `^FO${d(1)},${d(1)}^GB${d(i.largura - 2)},${d(i.altura - 2)},${d(0.8)},B,0^FS`
-    + texto(d, 3, meio - 9, 6, i.largura - 6, caber(zs(`TESTE - ${i.nome}`), i.largura - 6, [6, 5, 4], 1).s, 1, "C")
-    + texto(d, 3, meio - 0.5, 3.2, i.largura - 6, `${quando} - ${i.largura} x ${i.altura} mm - ${i.dpi} dpi`, 1, "C")
-    + texto(d, 3, meio + 4.5, 3.2, i.largura - 6, "a moldura tem que sair inteira", 1, "C");
-});
+  return [caixa(1, 1, i.largura - 2, i.altura - 2, 0.8, 0),
+    texto(3, meio - 9, 6, i.largura - 6, caber(zs(`TESTE - ${i.nome}`), i.largura - 6, [6, 5, 4], 1).s, 1, "C"),
+    texto(3, meio - 0.5, 3.2, i.largura - 6, `${quando} - ${i.largura} x ${i.altura} mm - ${i.tipo === "DRIVER" ? "pelo driver" : `${i.dpi} dpi`}`, 1, "C"),
+    texto(3, meio + 4.5, 3.2, i.largura - 6, "a moldura tem que sair inteira", 1, "C")];
+}
 
 async function dados(pedidos: number[]) {
   return comConexao(async (c) => {
@@ -311,7 +387,7 @@ export async function teste(b: Row, u: Usuario) {
       if (reg) registrar(reg, i.nome, "Teste de conexão", 0, null, u);
       return { ok: true, msg: i.onde === "REDE" ? `Respondeu na porta ${i.porta}.` : `${i.pc} respondeu.` };
     }
-    await enviar(i, testeZpl(i));
+    await enviar(i, [teste_(i)], `Teste - ${i.nome}`);
     if (reg) registrar(reg, i.nome, "Etiqueta de teste", 1, null, u);
     return { ok: true, msg: `Teste enviado às ${agora().slice(11, 16)}. Saiu uma etiqueta com a moldura inteira nas quatro bordas?` };
   } catch (e) {
@@ -325,19 +401,19 @@ export async function imprimirAdesivos(lista: { pedido: number; volumes?: number
   const cfg = adesivoCfg();
   if (!cfg.impressora) throw new Erro("Nenhuma impressora escolhida para o adesivo. Escolha em Sistema › Impressoras.");
   const i = lerImp(cfg.impressora), ds = await dados(lista.map((x) => x.pedido));
-  let z = "", n = 0;
+  const z: Desenho[] = []; let n = 0;
   const por: { pedido: number; n: number; total: number }[] = [];
   for (const x of lista) {
     const a = ds.get(Number(x.pedido));
     if (!a) throw new Erro(`Pedido ${x.pedido} não encontrado.`, 404);
     const total = Math.max(1, a.volumes), vs = (x.volumes?.length ? x.volumes.map(Number) : Array.from({ length: total }, (_, k) => k + 1)).filter((v) => v >= 1 && v <= total);
-    for (const v of vs) z += adesivoZpl(i, a, v, total);
+    for (const v of vs) z.push(adesivo(i, a, v, total));
     n += vs.length; por.push({ pedido: a.pedido, n: vs.length, total });
   }
   if (!n) throw new Erro("Nenhum volume para imprimir.");
   const oque = lista.length === 1 ? `Adesivos do pedido ${lista[0].pedido} (${n})` : `Adesivos de ${lista.length} pedidos (${n})`;
   try {
-    await enviar(i, z); registrar(i, i.nome, oque, n, null, u);
+    await enviar(i, z, oque); registrar(i, i.nome, oque, n, null, u);
     return { ok: true, n, impressora: i.nome, em: agora(), pedidos: por };
   } catch (e) {
     registrar(i, i.nome, oque, n, (e as Error).message, u);

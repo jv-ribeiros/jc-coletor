@@ -138,7 +138,7 @@ const semPeso = ({ pesB, pesL, ...x }: Row) => { void pesB; void pesL; return x;
 
 // ---------- importação ----------
 // uma importação por vez em todo o processo (API e agendador)
-const g = globalThis as unknown as { __xmlFila?: Promise<unknown>; __xmlProc?: boolean; __xmlUlt?: number };
+const g = globalThis as unknown as { __xmlFila?: Promise<unknown>; __xmlProc?: boolean; __xmlUlt?: number; __xmlNoLieto?: boolean; __xmlNoLietoEm?: number };
 export const importar = (chave: string, u: Usuario, obs?: unknown): Promise<Row> => {
   if (obs !== undefined) db().prepare("UPDATE xmls SET obs = ? WHERE chave = ? AND status IS NOT 'IMPORTADA'").run(limparObs(obs) || null, chave);
   const p = (g.__xmlFila ?? Promise.resolve()).then(() => importarAgora(chave, u)); g.__xmlFila = p.catch(() => {}); return p; };
@@ -147,6 +147,7 @@ async function importarAgora(chave: string, u: Usuario): Promise<Row> {
   const reg = db().prepare("SELECT * FROM xmls WHERE chave = ?").get(chave) as Row | undefined;
   if (!reg) throw new Erro("XML não encontrado.", 404);
   if (reg.status === "IMPORTADA") return { status: reg.status, pedido: reg.pedido };
+  if (reg.status === "NO_LIETO") throw new Erro(`Esta nota já estava no Lieto (${reg.no_lieto}).`);
   try {
     await ddl.exigir("xml");
     const d = await X.detalhe(chave), n = d.nota, x = bloco(reg.conteudo, "infNFe");
@@ -320,6 +321,31 @@ function concluir(chave: string, pedido: number, u: Usuario, acao: string) {
   evento("xml", chave, u, acao, { pedido });
   try { X.arquivar(chave); } catch (e) { evento("xml", chave, u, "IMPORTOU, MAS NÃO COPIOU O ARQUIVO", (e as Error).message); console.error("[XML] arquivo:", (e as Error).message); }
   return { status: "IMPORTADA", pedido };
+}
+
+// Nota que já está no Lieto sem ter passado por esta tela (lançada direto lá) sai das pendentes como "Já importada" (status NO_LIETO).
+// A que entrou por aqui e caiu antes de marcar (datimp preenchido) vai para a importação, que só reconcilia o pedido.
+export async function conferirNoLieto() {
+  if (g.__xmlNoLieto || Date.now() - (g.__xmlNoLietoEm || 0) < 60_000) return;
+  const l = (db().prepare("SELECT chave FROM xmls WHERE status IS NULL OR status = 'ERRO'").all() as Row[]).map((x) => String(x.chave));
+  g.__xmlNoLietoEm = Date.now();
+  if (!l.length) return;
+  g.__xmlNoLieto = true;
+  const sis: Usuario = { codfun: getConfig().lancamento.codfun || 1, nome: "AUTOMÁTICO", nomfun: "" };
+  try {
+    const achou = await comConexao(async (t) => {
+      const out: Row[] = [];
+      for (let k = 0; k < l.length; k += 200) { const p = l.slice(k, k + 200); out.push(...(await consultar(t, `select nfecha, numnot, sernot, datimp from notas1 where nfecha in (${p.map(() => "?").join(",")})`, p))); }
+      return out;
+    });
+    for (const n of achou) {
+      const chave = txt(n.NFECHA);
+      if (n.DATIMP) { await importar(chave, sis).catch((e) => console.error("[XML]", chave, (e as Error).message)); continue; }
+      const onde = `nota ${num(n.NUMNOT)} série ${txt(n.SERNOT)}`;
+      const r = db().prepare("UPDATE xmls SET status = 'NO_LIETO', erro = NULL, no_lieto = ? WHERE chave = ? AND (status IS NULL OR status = 'ERRO')").run(onde, chave);
+      if (Number(r.changes)) evento("xml", chave, sis, "JÁ ESTAVA NO LIETO", onde);
+    }
+  } finally { g.__xmlNoLieto = false; }
 }
 
 // Importa sozinho o que estiver pronto (se ligado). Só roda quando algo mudou: XML novo, vínculo ou configuração.
