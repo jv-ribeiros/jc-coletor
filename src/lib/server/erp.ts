@@ -23,7 +23,7 @@ export async function empresas() {
 
 export type ProdutoErp = {
   codpro: string; codint: string; nompro: string; unipro: string; codbar: string; coddum: string; eantri: string;
-  extras?: { cod: string; fator: number }[]; precus: number; saldo: number; grupo: string; subgrupo: string; marca: string; tipo: string; local_erp: string;
+  extras?: { cod: string; fator: number }[]; precus: number; saldo: number; separado?: number; grupo: string; subgrupo: string; marca: string; tipo: string; local_erp: string;
 };
 
 // ---------- saldo de estoque ----------
@@ -99,6 +99,21 @@ export async function lerProdutos(codemp: number, data: Date): Promise<ProdutoEr
         codbar: txt(r.CODBAR), coddum: txt(r.CODDUM), eantri: txt(r.EANTRI), extras: ad.get(txt(r.CODPRO)), precus: num(r.PRECUS), saldo,
         grupo: txt(r.NOMGRU), subgrupo: txt(r.NOMSUB), marca: txt(r.NOMTER), tipo: txt(r.TIPPRO), local_erp: txt(r.LOCPRO),
       }));
+  });
+}
+
+// O que já saiu da prateleira e ainda está no saldo (TIPEST F: o pedido só baixa no faturamento): itens dos pedidos PED sem faturar,
+// de TODAS as empresas (o da OSSOCAO sai do estoque físico da BALA), com a separação começada: DATSEP, DATCON, conferência no Lieto
+// ou aberta no coletor (abertos). O pedido conta inteiro: o Lieto não guarda o que já foi pego.
+export async function separadosNaoFaturados(abertos: number[]): Promise<{ mapa: Map<string, number>; pedidos: number[] }> {
+  return comConexao(async (db) => {
+    const ab = [...new Set(abertos.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    const rows = await consultar(db, `select a.numdoc, a.codpro, a.qntpro from pedidos2 a join pedidos1 b on b.numdoc = a.numdoc
+      where a.baiest = 'S' and b.sitdoc = 'PED' and b.datfat is null
+        and (b.datsep is not null or b.datcon is not null or exists (select 1 from conferencias1 h where h.numped = b.numdoc)${ab.length ? ` or b.numdoc in (${ab.join(",")})` : ""})`);
+    const mapa = new Map<string, number>(), pedidos = new Set<number>();
+    for (const r of rows) { const k = txt(r.CODPRO); mapa.set(k, (mapa.get(k) || 0) + num(r.QNTPRO)); pedidos.add(num(r.NUMDOC)); }
+    return { mapa, pedidos: [...pedidos].sort((x, y) => x - y) };
   });
 }
 

@@ -3,6 +3,8 @@ import { db, tx, getConfig } from "./db";
 import * as erp from "./erp";
 import * as ddl from "./ddl";
 import { empresaDe } from "./empresas";
+import { evento, type Usuario } from "./comum";
+import { pedidosAbertos } from "./conferencia";
 import type { ProdutoErp } from "./erp";
 import { ESCOPO_VAZIO, descreverEscopo, escopoAtivo, filtrarEscopo, type Escopo } from "@/lib/escopo";
 
@@ -51,13 +53,30 @@ export function itensView(id: number): Row[] {
 }
 
 // ---------- abertura ----------
+// Sistema › Inventário: empresas em que o saldo congelado desconta o pedido em separação ou conferido e não faturado (quem conta
+// não conta o que já está separado). Independe do PCP da conferência, que só decide quem espera a liberação para separar.
+export const descontaSeparados = (): number[] => { try { const v = JSON.parse((db().prepare("SELECT valor FROM opcoes WHERE chave = 'inventario.separados'").get() as Row | undefined)?.valor || "[]"); return Array.isArray(v) ? v.map(Number).filter(Boolean) : []; } catch { return []; } };
+export const opcoes = async () => ({ separados: descontaSeparados(), empresas: await erp.empresas() });
+export async function salvarOpcoes(b: Row, u: Usuario) {
+  const existe = new Set((await erp.empresas()).map((e) => e.codemp)), l = [...new Set((Array.isArray(b.separados) ? b.separados : []).map(Number))].filter(Boolean).sort((x, y) => x - y);
+  const nao = l.find((e) => !existe.has(e)); if (nao) throw new Erro(`A empresa ${nao} não existe no Lieto.`);
+  db().prepare("INSERT INTO opcoes (chave, valor) VALUES ('inventario.separados', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").run(JSON.stringify(l));
+  evento("sistema", "inventario", u, "ALTEROU O INVENTÁRIO", { descontaSeparados: l });
+  return opcoes();
+}
+
 async function lerOrigem(body: Row) {
-  if (body.origem === "csv") return { produtos: parseCsv(String(body.csv || "")), origem: "CSV", codemp: null as number | null, dataSaldo: agora().slice(0, 10) };
+  if (body.origem === "csv") return { produtos: parseCsv(String(body.csv || "")), origem: "CSV", codemp: null as number | null, dataSaldo: agora().slice(0, 10), separados: null as number[] | null };
   const codemp = Number(body.codemp);
   if (!codemp) throw new Erro("Escolha a empresa.");
-  const dataSaldo = String(body.dataSaldo || agora().slice(0, 10));
+  const hojeIso = agora().slice(0, 10), dataSaldo = String(body.dataSaldo || hojeIso);
   const [a, m, d] = dataSaldo.split("-").map(Number);
-  return { produtos: await erp.lerProdutos(codemp, new Date(a, m - 1, d)), origem: "ERP", codemp, dataSaldo };
+  const produtos = await erp.lerProdutos(codemp, new Date(a, m - 1, d));
+  // o que está separado é de agora: saldo de outra data fica como o ERP deu
+  if (dataSaldo !== hojeIso || !descontaSeparados().includes(codemp)) return { produtos, origem: "ERP", codemp, dataSaldo, separados: null };
+  const sep = await erp.separadosNaoFaturados(pedidosAbertos());
+  for (const p of produtos) { const q = r4(sep.mapa.get(p.codpro) || 0); if (q) { p.separado = q; p.saldo = r4(p.saldo - q); } }
+  return { produtos, origem: "ERP", codemp, dataSaldo, separados: sep.pedidos };
 }
 
 // Catálogo resumido para montar a lista de itens na tela (sem gravar nada).
@@ -66,7 +85,7 @@ export async function previa(body: Row) {
   return produtos.map((p) => [p.codpro, p.nompro, p.unipro, p.grupo, p.subgrupo, p.marca, p.tipo, r4(p.saldo), r4(p.precus), p.codbar, p.local_erp || ""]);
 }
 
-type Meta = { descricao: string; origem: string; codemp: number | null; nomemp: string; dataSaldo: string; usuario: string; escopo: Escopo | null; etapa: string; origemInv?: number | null };
+type Meta = { descricao: string; origem: string; codemp: number | null; nomemp: string; dataSaldo: string; usuario: string; escopo: Escopo | null; etapa: string; origemInv?: number | null; separados?: number[] | null };
 
 // Abre já congelando o saldo, ou só programa (sem ler o ERP) para uma data futura.
 export async function abrir(body: Row) {
@@ -77,10 +96,10 @@ export async function abrir(body: Row) {
   const etapa = ETAPAS_INICIO.includes(body.etapa) ? String(body.etapa) : "CONTAGEM";
   const usuario = nome(body.usuario);
   if (body.programar) return programar(body, { descricao, escopo, etapa, usuario });
-  const { produtos: todos, origem, codemp, dataSaldo } = await lerOrigem(body);
+  const { produtos: todos, origem, codemp, dataSaldo, separados } = await lerOrigem(body);
   const produtos = filtrarEscopo(todos, escopo);
   if (!produtos.length) throw new Erro(escopo ? "Nenhum produto atende aos critérios escolhidos." : "Nenhum produto encontrado na origem.");
-  return tx(() => ({ id: gravarInventario({ descricao, origem, codemp, nomemp: String(body.nomemp || ""), dataSaldo, usuario, escopo, etapa, origemInv: body.origemInv ?? null }, produtos) }));
+  return tx(() => ({ id: gravarInventario({ descricao, origem, codemp, nomemp: String(body.nomemp || ""), dataSaldo, usuario, escopo, etapa, origemInv: body.origemInv ?? null, separados }, produtos) }));
 }
 
 // Aberto pelo coletor, sem relacionar itens. A empresa vem de Sistema › Empresa por rotina.
@@ -97,10 +116,10 @@ export function abrirAvulso(body: Row): Promise<{ id: number }> {
   const em = abrindoAvulso.get(uid);
   if (em) return em;
   const p = (async () => {
-    const e = await empresaAvulso(), { produtos, origem, codemp, dataSaldo } = await lerOrigem({ origem: "erp", codemp: e.codemp });
+    const e = await empresaAvulso(), { produtos, origem, codemp, dataSaldo, separados } = await lerOrigem({ origem: "erp", codemp: e.codemp });
     if (!produtos.length) throw new Erro("Nenhum produto encontrado no Lieto.");
     return tx(() => {
-      const id = gravarInventario({ descricao, origem, codemp, nomemp: e.nomemp, dataSaldo, usuario, escopo: { ...ESCOPO_VAZIO, avulso: true }, etapa: "CONTAGEM" }, produtos);
+      const id = gravarInventario({ descricao, origem, codemp, nomemp: e.nomemp, dataSaldo, usuario, escopo: { ...ESCOPO_VAZIO, avulso: true }, etapa: "CONTAGEM", separados }, produtos);
       db().prepare("UPDATE inventarios SET uid = ?, obs = ? WHERE id = ?").run(uid, String(body.obs || "").trim().slice(0, 500) || null, id);
       return { id };
     });
@@ -131,12 +150,12 @@ async function abrirPartes(body: Row) {
       return { id: ids[0], ids, programado: true };
     });
   }
-  const { produtos: todos, origem, codemp, dataSaldo } = await lerOrigem(body);
+  const { produtos: todos, origem, codemp, dataSaldo, separados } = await lerOrigem(body);
   return tx(() => {
     const ids = partes.map((p, k) => {
       const lista = filtrarEscopo(todos, esc(p, k));
       if (!lista.length) throw new Erro(`${p.descricao}: nenhum produto encontrado na origem.`);
-      return gravarInventario({ descricao: p.descricao, origem, codemp, nomemp: String(body.nomemp || ""), dataSaldo, usuario, escopo: esc(p, k), etapa }, lista);
+      return gravarInventario({ descricao: p.descricao, origem, codemp, nomemp: String(body.nomemp || ""), dataSaldo, usuario, escopo: esc(p, k), etapa, separados }, lista);
     });
     return { id: ids[0], ids };
   });
@@ -147,26 +166,27 @@ function gravarInventario(m: Meta, produtos: ProdutoErp[], idExistente?: number)
   const cfg = getConfig(), em = agora();
   let id = idExistente;
   if (id) {
-    db().prepare("UPDATE inventarios SET etapa = ?, origem = ?, data_saldo = ?, snapshot_em = ?, tol_qtd = ?, tol_pct = ?, etapa_inicial = ? WHERE id = ?")
-      .run(m.etapa, m.origem, m.dataSaldo, em, cfg.regras.toleranciaQtd || 0, cfg.regras.toleranciaPct || 0, m.etapa, id);
+    db().prepare("UPDATE inventarios SET etapa = ?, origem = ?, data_saldo = ?, snapshot_em = ?, tol_qtd = ?, tol_pct = ?, etapa_inicial = ?, separados = ? WHERE id = ?")
+      .run(m.etapa, m.origem, m.dataSaldo, em, cfg.regras.toleranciaQtd || 0, cfg.regras.toleranciaPct || 0, m.etapa, m.separados ? JSON.stringify(m.separados) : null, id);
   } else {
-    id = Number(db().prepare(`INSERT INTO inventarios (descricao, etapa, origem, codemp, nomemp, data_saldo, snapshot_em, criado_por, tol_qtd, tol_pct, escopo, etapa_inicial, origem_inv)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(m.descricao, m.etapa, m.origem, m.codemp, m.nomemp, m.dataSaldo, em, m.usuario, cfg.regras.toleranciaQtd || 0, cfg.regras.toleranciaPct || 0,
-      m.escopo ? JSON.stringify(m.escopo) : null, m.etapa, m.origemInv ?? null).lastInsertRowid);
+    id = Number(db().prepare(`INSERT INTO inventarios (descricao, etapa, origem, codemp, nomemp, data_saldo, snapshot_em, criado_por, tol_qtd, tol_pct, escopo, etapa_inicial, origem_inv, separados)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(m.descricao, m.etapa, m.origem, m.codemp, m.nomemp, m.dataSaldo, em, m.usuario, cfg.regras.toleranciaQtd || 0, cfg.regras.toleranciaPct || 0,
+      m.escopo ? JSON.stringify(m.escopo) : null, m.etapa, m.origemInv ?? null, m.separados ? JSON.stringify(m.separados) : null).lastInsertRowid);
   }
   // começando direto na recontagem/auditoria: entram na lista os itens com saldo e os escolhidos um a um
   const avulsos = new Set(m.escopo?.produtos || []);
   const sitIni = (p: ProdutoErp) => m.etapa === "CONTAGEM" ? null : p.saldo !== 0 || avulsos.has(p.codpro) ? (m.etapa === "RECONTAGEM" ? "RECONTAR" : "AUDITAR") : null;
-  const insI = db().prepare(`INSERT OR REPLACE INTO itens (inv_id, codpro, codint, nompro, unipro, codbar, coddum, eantri, grupo, subgrupo, marca, tipo, local_erp, precus, saldo, situacao)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const insI = db().prepare(`INSERT OR REPLACE INTO itens (inv_id, codpro, codint, nompro, unipro, codbar, coddum, eantri, grupo, subgrupo, marca, tipo, local_erp, precus, saldo, separado, situacao)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const insC = db().prepare("INSERT OR IGNORE INTO codigos (inv_id, chave, codpro, fator) VALUES (?,?,?,?)");
-  for (const p of produtos) insI.run(id, p.codpro, p.codint, p.nompro, p.unipro, p.codbar, p.coddum, p.eantri, p.grupo, p.subgrupo, p.marca, p.tipo, p.local_erp, r4(p.precus), r4(p.saldo), sitIni(p));
+  for (const p of produtos) insI.run(id, p.codpro, p.codint, p.nompro, p.unipro, p.codbar, p.coddum, p.eantri, p.grupo, p.subgrupo, p.marca, p.tipo, p.local_erp, r4(p.precus), r4(p.saldo), p.separado || null, sitIni(p));
   // prioridade na leitura: código de barras > DUN > EAN tributável > código do produto
   for (const campo of ["codbar", "coddum", "eantri", "codpro"] as const)
     for (const p of produtos) if (p[campo]) insC.run(id, chave(p[campo]), p.codpro, 1);
   for (const p of produtos) for (const c of p.extras || []) insC.run(id, chave(c.cod), p.codpro, c.fator);
   log(id, m.usuario, idExistente ? "INICIOU INVENTÁRIO PROGRAMADO" : "ABERTURA", { origem: m.origem, codemp: m.codemp, dataSaldo: m.dataSaldo, produtos: produtos.length,
-    escopo: descreverEscopo(m.escopo), etapaInicial: m.etapa, ...(m.origemInv ? { origemInv: m.origemInv } : {}) });
+    escopo: descreverEscopo(m.escopo), etapaInicial: m.etapa, ...(m.origemInv ? { origemInv: m.origemInv } : {}),
+    ...(m.separados ? { descontouSeparados: { pedidos: m.separados, itens: produtos.filter((p) => p.separado).length } } : {}) });
   return id;
 }
 
@@ -358,12 +378,12 @@ export async function iniciar(id: number, body: Row) {
   if (inv.etapa !== "PROGRAMADO") throw new Erro("Este inventário já foi iniciado.");
   const escopo = inv.escopo ? (JSON.parse(inv.escopo) as Escopo) : null;
   const etapa = ETAPAS_INICIO.includes(body.etapa) ? String(body.etapa) : inv.etapa_inicial || "CONTAGEM";
-  const { produtos: todos, origem, codemp, dataSaldo } = await lerOrigem({ origem: "erp", codemp: inv.codemp, dataSaldo: body.dataSaldo });
+  const { produtos: todos, origem, codemp, dataSaldo, separados } = await lerOrigem({ origem: "erp", codemp: inv.codemp, dataSaldo: body.dataSaldo });
   const produtos = filtrarEscopo(todos, escopo);
   if (!produtos.length) throw new Erro("Nenhum produto atende aos critérios deste inventário.");
   tx(() => {
     if ((getInv(id) as Row).etapa !== "PROGRAMADO") throw new Erro("Este inventário já foi iniciado.");
-    gravarInventario({ descricao: inv.descricao, origem, codemp, nomemp: inv.nomemp, dataSaldo, usuario, escopo, etapa }, produtos, id);
+    gravarInventario({ descricao: inv.descricao, origem, codemp, nomemp: inv.nomemp, dataSaldo, usuario, escopo, etapa, separados }, produtos, id);
     // ocorrência de programação fixa: entra a seguinte (depois desta e de hoje)
     if (inv.fixa_id) proximaDaFixa(inv.fixa_id, maior(inv.data_prevista, hoje()));
   });
@@ -382,7 +402,7 @@ async function abrirRecontagem(inv: Row, codpros: string[], usuario: string): Pr
   const set = new Set(codpros);
   const produtos = (db().prepare("SELECT * FROM itens WHERE inv_id = ?").all(inv.id) as Row[]).filter((i) => set.has(i.codpro)).map((i) => ({
     codpro: i.codpro, codint: i.codint || "", nompro: i.nompro, unipro: i.unipro, codbar: i.codbar || "", coddum: i.coddum || "", eantri: i.eantri || "",
-    precus: i.precus, saldo: i.saldo, grupo: i.grupo || "", subgrupo: i.subgrupo || "", marca: i.marca || "", tipo: i.tipo || "", local_erp: i.local_erp || "",
+    precus: i.precus, saldo: i.saldo, separado: i.separado || undefined, grupo: i.grupo || "", subgrupo: i.subgrupo || "", marca: i.marca || "", tipo: i.tipo || "", local_erp: i.local_erp || "",
   }) as ProdutoErp);
   return tx(() => gravarInventario({ descricao, origem: inv.origem, codemp: inv.codemp, nomemp: inv.nomemp, dataSaldo: inv.data_saldo, usuario, escopo, etapa: "RECONTAGEM", origemInv: inv.id }, produtos));
 }
@@ -624,7 +644,7 @@ export async function ajustes(id: number) {
     const final = i.final ?? i.saldo, atual = atuais?.has(i.codpro) ? r4(atuais.get(i.codpro)) : null;
     const ajuste = r4(final - i.saldo);
     return { codpro: i.codpro, nompro: i.nompro, unipro: i.unipro, grupo: i.grupo, saldo: i.saldo, final, atual,
-      movimentou: atual != null && atual !== i.saldo, ajuste, precus: i.precus, valor: r4(ajuste * i.precus),
+      movimentou: atual != null && atual !== r4(i.saldo + (i.separado || 0)), separado: i.separado || 0, ajuste, precus: i.precus, valor: r4(ajuste * i.precus),
       situacao: i.situacao, justificativa: i.justificativa || "" };
   }).filter((a) => a.ajuste !== 0 || a.movimentou);
   lista.sort((a, b) => Math.abs(b.valor) - Math.abs(a.valor));

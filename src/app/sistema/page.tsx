@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CircleAlert, CircleCheck, Database, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { EmpresasRotina } from "@/components/empresas-rotina";
 import { ModoConferencia } from "@/components/modo-conferencia";
+import { InventarioSistema } from "@/components/inventario-sistema";
 import { RecebimentoSistema } from "@/components/recebimento-sistema";
 import { ImpressorasSistema } from "@/components/impressoras-sistema";
 import { Topo } from "@/components/topo";
@@ -40,6 +41,7 @@ export default function Sistema() {
         <h1 className="text-2xl font-semibold tracking-tight">Sistema</h1>
         <EmpresasRotina admin={admin} />
         <ModoConferencia admin={admin} />
+        <InventarioSistema admin={admin} />
         <RecebimentoSistema admin={admin} />
         <ImpressorasSistema admin={admin} />
         <div className="mt-8 flex flex-wrap items-end justify-between gap-3">

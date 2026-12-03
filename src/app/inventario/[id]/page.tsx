@@ -56,6 +56,7 @@ export default function Painel() {
             <p className="mt-1 text-sm text-muted">
               {inv.origem === "ERP" ? `${inv.nomemp || "Empresa " + inv.codemp} · saldo em ${fdata(inv.data_saldo)}` : "Saldos importados de CSV"} · congelado em {fdata(inv.snapshot_em)} por {inv.criado_por}
             </p>
+            {inv.separados && <p className="mt-1 text-[13px] text-muted">Saldo sem o que estava separado ou conferido e não faturado: {(JSON.parse(inv.separados) as number[]).length.toLocaleString("pt-BR")} pedido(s){(JSON.parse(inv.separados) as number[]).length ? ` (${(JSON.parse(inv.separados) as number[]).join(", ")})` : ""}.</p>}
             {inv.origem_inv && <p className="mt-1 text-[13px]"><Link href={`/inventario/${inv.origem_inv}`} className="font-medium text-brand-700 hover:underline">← Recontagem dos itens enviados pela auditoria do inventário #{inv.origem_inv}</Link></p>}
             <p className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md bg-slate-100 px-2 py-1 text-[12px] font-medium text-slate-700">
               <ListChecks className="size-3.5 shrink-0" /><span className="truncate">{descreverEscopo(inv.escopo ? JSON.parse(inv.escopo) : null)} · {d.totalItens.toLocaleString("pt-BR")} itens na lista · {t.comSaldo.toLocaleString("pt-BR")} com saldo</span>
@@ -548,6 +549,7 @@ function DetalheItem({ invId, etapa, codpro, fechar, recarregar }: { invId: numb
                 <div key={l} className="rounded-lg bg-slate-50 py-2"><div className="text-[11px] text-muted">{l}</div><div className="font-semibold">{fq(v)}</div></div>
               ))}
             </div>
+            {!!i.separado && <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[13px] text-muted">No Lieto eram {fq(Math.round((i.saldo + i.separado) * 1e4) / 1e4)}: {fq(i.separado)} já estavam separados ou conferidos e não faturados, e saíram do saldo.</p>}
             {i.justificativa && <p className="mt-3 rounded-lg bg-sky-50 px-3 py-2 text-[13px] text-sky-900">Auditoria ({i.auditado_por}): {i.justificativa}</p>}
             <div className="mt-3 flex flex-wrap gap-x-4 text-[12px] text-muted"><span>Barras: <span className="font-mono">{i.codbar || "—"}</span></span><span>DUN: <span className="font-mono">{i.coddum || "—"}</span></span><span>Custo: {frs(i.precus)}</span></div>
           </div>

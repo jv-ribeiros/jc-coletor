@@ -44,7 +44,9 @@ const porLocal = (a: Item, b: Item) => Number(!a.local) - Number(!b.local) || (a
 const abertas = () => db().prepare("SELECT id, codfun, usuario, cliente, pedido, romaneio, pedidos, itens, modo, aguarda_em, criado_em FROM conferencias WHERE status IN ('CONTANDO','RECONTANDO')").all() as Row[];
 // conferência em andamento que contém o pedido (sozinho ou dentro de um romaneio)
 const abertaDe = (numped: number) => abertas().find((a) => a.pedido === numped || (a.pedidos && (JSON.parse(a.pedidos) as Ped[]).some((x) => x.pedido === numped)));
-const romaneioAberto = (rom: number) => abertas().find((a) => a.pedido == null && a.romaneio === rom);
+// pedidos em separação no coletor (sozinhos ou dentro de um romaneio): o do romaneio ainda não tem DATSEP no Lieto
+export const pedidosAbertos = () => abertas().flatMap((a) => (a.pedido != null ? [Number(a.pedido)] : a.pedidos ? (JSON.parse(a.pedidos) as Ped[]).map((x) => x.pedido) : []));
+const romaneioAberto =(rom: number) => abertas().find((a) => a.pedido == null && a.romaneio === rom);
 const ler = (id: number) => {
   const c = db().prepare("SELECT * FROM conferencias WHERE id = ?").get(id) as Row | undefined;
   if (!c) throw new Erro("Conferência não encontrada.", 404);
