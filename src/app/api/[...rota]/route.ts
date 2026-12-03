@@ -180,6 +180,7 @@ const rotas: [string, string, Handler][] = [
   ["GET", "cadastro/:cod", ({ p }) => C.obter(p[0])],
   ["GET", "cadastro/:cod/palete", ({ p }) => C.palete(p[0]) || {}],
   ["POST", "cadastro/:cod", ({ p, body, usuario }) => C.alterar(p[0], body, usuario!)],
+  ["POST", "cadastro/:cod/ativo", ({ p, body, usuario }) => C.ativar(p[0], body, usuario!)],
   ["POST", "cadastro/:cod/barras", ({ p, body, usuario }) => C.incluirBarras(p[0], body, usuario!)],
   ["POST", "cadastro/:cod/barras/alterar", ({ p, body, usuario }) => C.alterarBarras(p[0], body, usuario!)],
   ["POST", "cadastro/:cod/barras/remover", ({ p, body, usuario }) => C.removerBarras(p[0], Number(body.numide), usuario!)],

@@ -1,6 +1,7 @@
 "use client";
 // Coletor › Cadastro, em abas: Dados · Barras · Receita · Palete. Sem produto aberto, tudo aparece indisponível.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ScanBarcode, Search, X } from "lucide-react";
 import { Button, useConfirm, useToast } from "@/components/ui";
 import { BuscaProduto, Rot, numero, useProdutos } from "@/components/movimentos";
 import { Observacao } from "@/components/observacao";
@@ -11,23 +12,69 @@ import { api, fq, type Row } from "@/lib/client";
 const NOMES: [string, string, "text" | "decimal"][] = [["nompro", "Descrição", "text"], ["caixa", "Qtd por caixa", "decimal"], ["pesbru", "Peso bruto (kg)", "decimal"], ["pesliq", "Peso líquido (kg)", "decimal"], ["locpro", "Local", "text"], ["obspro", "Observação", "text"]];
 
 export default function Pagina() {
-  const [b, setB] = useState(""), [l, setL] = useState<Row[]>([]), [p, setP] = useState<Row | null>(null), [aba, setAba] = useState("dados"), [inativos, setInativos] = useState(false); const toast = useToast(), ref = useRef<HTMLInputElement>(null);
-  const abrir = async (c: string) => { try { setP(await api(`cadastro/${encodeURIComponent(c)}`)); setB(""); setL([]); } catch (e) { toast((e as Error).message, "erro"); } };
-  async function buscar(e: React.FormEvent) {
-    e.preventDefault(); if (!b.trim()) return;
-    try { const r = await api<Row[]>(`cadastro?q=${encodeURIComponent(b)}${inativos ? "&inativos=1" : ""}`); if (r.length === 1) abrir(r[0].codpro); else { setL(r); if (!r.length) toast(inativos ? "Nada encontrado." : "Nada encontrado entre os ativos. Marque \u201cMostrar inativos\u201d para procurar também neles.", "erro"); } } catch (x) { toast((x as Error).message, "erro"); }
-  }
+  const [p, setP] = useState<Row | null>(null), [aba, setAba] = useState("dados"), toast = useToast();
+  const abrir = async (c: string) => { try { setP(await api(`cadastro/${encodeURIComponent(c)}`)); } catch (e) { toast((e as Error).message, "erro"); } };
   return (
     <Tela titulo="Cadastro" sub={p ? `${p.codpro} · ${p.valores.nompro}${p.ativo === false ? " · INATIVO" : ""}` : "Nenhum produto aberto"} abas={[{ k: "dados", n: "Dados" }, { k: "barras", n: "Barras" }, { k: "receita", n: "Receita" }, { k: "palete", n: "Palete" }]} aba={aba} mudar={setAba}>
-      <form onSubmit={buscar} className="flex gap-2"><input ref={ref} autoFocus className={campoCol} placeholder="Leia o código ou digite o nome" value={b} onChange={(e) => setB(e.target.value)} /><Button size="lg" disabled={!b.trim()}>Buscar</Button></form>
-      {/* inativos só aparecem aqui, e só quando pedidos: nas movimentações eles não entram */}
-      <label className="flex items-center gap-2 px-1 text-[15px]"><input type="checkbox" className="size-5" checked={inativos} onChange={(e) => { setInativos(e.target.checked); setL([]); }} />Mostrar inativos</label>
-      {l.length > 0 && <div className="border border-line bg-white">{l.map((x) => <button key={x.codpro} onClick={() => abrir(x.codpro)} className="block w-full border-b border-line p-3 text-left text-sm last:border-0"><b>{x.nompro}</b>{x.ativo === false && <span className="ml-2 rounded bg-rose-100 px-1.5 text-[12px] font-semibold text-rose-800">INATIVO</span>}<span className="block text-muted">{x.codpro}</span></button>)}</div>}
+      <Buscar abrir={abrir} />
       <div className={aba === "dados" ? "" : "hidden"}><Dados key={p?.codpro || "-"} p={p} mudou={setP} /></div>
       <div className={aba === "barras" ? "" : "hidden"}><Barras key={p?.codpro || "-"} p={p} mudou={setP} /></div>
       <div className={aba === "receita" ? "" : "hidden"}><Receita key={p?.codpro || "-"} p={p} /></div>
       <div className={aba === "palete" ? "" : "hidden"}><Palete key={p?.codpro || "-"} p={p} mudou={setP} /></div>
     </Tela>
+  );
+}
+
+// Busca como a das outras telas (ler o código ou digitar o nome, sem botão). Código lido abre direto; o nome abre os achados
+// num modal por cima, que fecha ao escolher. Inativos só aqui, e só pedindo: nas movimentações eles não entram.
+function Buscar({ abrir }: { abrir: (c: string) => void }) {
+  const [b, setB] = useState(""), [l, setL] = useState<Row[] | null>(null), [aberto, setAberto] = useState(false), [inativos, setInativos] = useState(false), [oc, setOc] = useState(false), toast = useToast();
+  const ref = useRef<HTMLInputElement>(null), refM = useRef<HTMLInputElement>(null), seq = useRef(0);
+  const procurar = useCallback(async (q: string, ina: boolean) => {
+    const n = ++seq.current; setOc(true);
+    try { const r = await api<Row[]>(`cadastro?q=${encodeURIComponent(q)}${ina ? "&inativos=1" : ""}`); if (n === seq.current) setL(r); return r; }
+    catch (e) { toast((e as Error).message, "erro"); return null; } finally { if (n === seq.current) setOc(false); }
+  }, [toast]);
+  // digitando o nome: procura sozinho (no modal)
+  useEffect(() => { if (!aberto || b.trim().length < 2) { setL(null); return; } const t = setTimeout(() => procurar(b.trim(), inativos), 300); return () => clearTimeout(t); }, [b, inativos, aberto, procurar]);
+  useEffect(() => { if (aberto) setTimeout(() => refM.current?.focus(), 40); }, [aberto]);
+  const fechar = () => { setAberto(false); setB(""); setL(null); setTimeout(() => ref.current?.focus(), 40); };
+  const escolher = (c: string) => { abrir(c); fechar(); };
+  // Enter (leitor): um só achado abre direto; mais de um, mostra no modal
+  async function ler(e: React.FormEvent) {
+    e.preventDefault(); const q = b.trim(); if (!q) return;
+    const r = await procurar(q, inativos); if (!r) return;
+    if (r.length === 1) return escolher(r[0].codpro);
+    if (!r.length && !aberto) { toast(`"${q}" não encontrado${inativos ? "" : " entre os ativos"}.`, "erro"); setB(""); return; }
+    setAberto(true);
+  }
+  return (
+    <>
+      <form onSubmit={ler} className="relative">
+        <ScanBarcode className="absolute left-4 top-[16px] size-6 text-muted" />
+        <input ref={ref} autoFocus value={aberto ? "" : b} onChange={(e) => { setB(e.target.value); if (e.target.value.trim().length >= 2 && !/^\d+$/.test(e.target.value.trim())) setAberto(true); }} enterKeyHint="search" autoComplete="off"
+          placeholder="Leia o código ou digite o nome" className="h-14 w-full bg-white !pl-13 pr-4 text-[17px] font-medium outline-none focus:ring-brand-500" />
+      </form>
+      {aberto && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-black/40" onClick={fechar}>
+          <div className="anim-entra flex max-h-[85vh] flex-col bg-canvas p-3 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <form onSubmit={ler} className="relative flex gap-2">
+              <Search className="pointer-events-none absolute left-4 top-[16px] size-6 text-muted" />
+              <input ref={refM} value={b} onChange={(e) => setB(e.target.value)} enterKeyHint="search" autoComplete="off" placeholder="Leia o código ou digite o nome"
+                className="h-14 w-full bg-white !pl-13 pr-4 text-[17px] font-medium outline-none focus:ring-brand-500" />
+              <button type="button" onClick={fechar} aria-label="Fechar" className="grid size-14 shrink-0 place-items-center bg-white text-muted"><X className="size-6" /></button>
+            </form>
+            <label className="flex items-center gap-2 px-1 py-2 text-[15px]"><input type="checkbox" className="size-5" checked={inativos} onChange={(e) => setInativos(e.target.checked)} />Mostrar inativos</label>
+            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+              {l?.map((x) => <button key={x.codpro} onClick={() => escolher(x.codpro)} className="block w-full bg-white px-4 py-3 text-left active:bg-brand-50"><span className="block text-[15px] font-semibold">{x.nompro}{x.ativo === false && <span className="ml-2 rounded bg-rose-100 px-1.5 text-[12px] font-semibold text-rose-800">INATIVO</span>}</span><span className="text-[12px] text-muted">{x.codpro}</span></button>)}
+              {b.trim().length < 2 ? <p className="px-1 py-3 text-sm text-muted">Digite pelo menos 2 letras do nome.</p>
+                : oc && !l ? <p className="px-1 py-3 text-sm text-muted">Procurando…</p>
+                : l && !l.length && <p className="px-1 py-3 text-sm text-muted"><Search className="mr-1 inline size-4" />Nada encontrado{inativos ? "." : " entre os ativos. Marque “Mostrar inativos” para procurar também neles."}</p>}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 type Props = { p: Row | null; mudou: (p: Row) => void };
@@ -38,7 +85,7 @@ function useEnviar(p: Row | null, mudou: (p: Row) => void) {
 }
 
 function Dados({ p, mudou }: Props) {
-  const [v, setV] = useState<Row>(p?.valores || {}), { oc, enviar } = useEnviar(p, mudou);
+  const [v, setV] = useState<Row>(p?.valores || {}), { oc, enviar } = useEnviar(p, mudou), { confirmar, dialogo } = useConfirm();
   const mudados = p ? NOMES.filter(([k]) => String(v[k]).trim() !== String(p.valores[k])).map(([k]) => k) : [];
   return (
     <div className="space-y-3">
@@ -47,6 +94,17 @@ function Dados({ p, mudou }: Props) {
       <Campo nome="Unidade"><input className={campoCol} disabled value={p?.unipro || ""} readOnly /></Campo>
       <Campo nome="Embalagem de compra (só no Lieto)"><input className={campoCol} disabled value={p ? `${p.qntemb || "—"} ${p.unicom}` : ""} readOnly /></Campo>
       <Button size="lg" className="w-full" loading={oc} disabled={!mudados.length} onClick={async () => { const r = await enviar("", { antes: p!.valores, depois: Object.fromEntries(mudados.map((k) => [k, v[k]])) }, "Cadastro alterado."); if (r) setV(r.valores); }}>Salvar dados</Button>
+      {/* PROATI: inativo sai das movimentações, da produção e do inventário (só o Cadastro mostra) */}
+      <div className="flex items-center justify-between gap-3 border border-line bg-white p-3 text-[15px]">
+        <span><b>{!p ? "Situação" : p.ativo ? "Produto ativo" : "Produto INATIVO"}</b><span className="block text-[13px] text-muted">{!p ? "—" : p.ativo ? "Entra nas movimentações, na produção e no inventário." : "Fora das movimentações, da produção e do inventário."}</span></span>
+        <Button size="lg" variant={p?.ativo ? "secondary" : "primary"} disabled={!p || oc} onClick={async () => {
+          const ativo = !p!.ativo;
+          if (await confirmar(ativo ? { titulo: "Reativar o produto?", texto: `${p!.valores.nompro} volta para as movimentações, a produção e o inventário.`, acao: "Reativar" }
+            : { titulo: "Desativar o produto?", texto: `${p!.valores.nompro} sai das movimentações, da produção e do inventário. Só o Cadastro continua mostrando.`, acao: "Desativar", perigo: true }))
+            await enviar("/ativo", { ativo, antes: p!.ativo }, ativo ? "Produto reativado." : "Produto desativado.");
+        }}>{p && !p.ativo ? "Reativar" : "Desativar"}</Button>
+      </div>
+      {dialogo}
     </div>
   );
 }

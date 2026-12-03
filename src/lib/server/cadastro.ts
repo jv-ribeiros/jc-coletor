@@ -1,5 +1,5 @@
 // Manutenção de cadastro pelo coletor.
-//   PRODUTOS            descrição, qtd por caixa, pesos e local (só estes campos; unidade, preço, custo e fiscal não)
+//   PRODUTOS            descrição, qtd por caixa, pesos, local e ativo (só estes campos; unidade, preço, custo e fiscal não)
 //   PRODUTOSSIMILARES   códigos de barras adicionais. O principal (PRODUTOS.CODBAR) nunca é alterado aqui.
 //                       CODFOR = a própria empresa, CODIMP = CODPRO, NUMIDE = max+1. QNTEMB + MULDIV = quanto vale 1 leitura:
 //                       M 12 = 12 unidades do produto (caixa); D 10 = 1/10 da unidade do produto; 0/1/vazio = 1.
@@ -88,6 +88,23 @@ export async function alterar(codpro: string, b: Record<string, unknown>, u: Usu
     sets.push(`${c.col} = ?`); args.push(v); mud.push(`${c.nome}: ${atual.valores[k]} > ${v}`);
   }
   if (!sets.length) return atual;
+  await gravarProduto(codpro, sets, args);
+  evento("cadastro", codpro, u, "ALTEROU CADASTRO", mud.join(" ; "));
+  return obter(codpro);
+}
+
+// Ativar/desativar (PROATI). Inativo sai das movimentações, da produção e do inventário: só o Cadastro mostra.
+export async function ativar(codpro: string, b: Record<string, unknown>, u: Usuario) {
+  if (typeof b.ativo !== "boolean") throw new Erro("Informe se o produto fica ativo.");
+  const atual = await obter(codpro);
+  if (atual.ativo === b.ativo) return atual;
+  if (typeof b.antes === "boolean" && b.antes !== atual.ativo) throw new Erro("O produto foi ativado ou desativado por outra pessoa. Abra o produto de novo.", 409);
+  await gravarProduto(codpro, ["PROATI = ?"], [b.ativo ? "S" : "N"]);
+  evento("cadastro", codpro, u, b.ativo ? "ATIVOU PRODUTO" : "DESATIVOU PRODUTO", atual.valores.nompro);
+  return obter(codpro);
+}
+
+async function gravarProduto(codpro: string, sets: string[], args: unknown[]) {
   await ddl.exigir("cadastro");
   // Firebird 2.0 com base mais nova: a TRIGGER_PRODUTOS falha na 1ª vez e depois é PULADA em silêncio (sem gravar JCLOG_PRODUTOS).
   // Confere o log dentro da transação: sem ele, desfaz (a menos que cadastro.aceitarSemTrigger seja true).
@@ -105,8 +122,6 @@ export async function alterar(codpro: string, b: Record<string, unknown>, u: Usu
     if (!aceitar) throw new Erro(SEM, 409);
     await gravar();
   }
-  evento("cadastro", codpro, u, "ALTEROU CADASTRO", mud.join(" ; "));
-  return obter(codpro);
 }
 
 export async function incluirBarras(codpro: string, b: Record<string, unknown>, u: Usuario) {
