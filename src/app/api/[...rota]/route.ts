@@ -176,7 +176,7 @@ const rotas: [string, string, Handler][] = [
   ["GET", "xml/:chave", ({ p }) => X.detalhe(p[0])],
 
   // ---------- cadastro (coletor) ----------
-  ["GET", "cadastro", ({ q }) => C.buscar(q.get("q") || "")],
+  ["GET", "cadastro", ({ q }) => C.buscar(q.get("q") || "", q.get("inativos") === "1")],
   ["GET", "cadastro/:cod", ({ p }) => C.obter(p[0])],
   ["GET", "cadastro/:cod/palete", ({ p }) => C.palete(p[0]) || {}],
   ["POST", "cadastro/:cod", ({ p, body, usuario }) => C.alterar(p[0], body, usuario!)],

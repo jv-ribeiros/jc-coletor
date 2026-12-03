@@ -26,12 +26,12 @@ export type Insumo = { codpro: string; nompro: string; unipro: string; qntcon: n
 const MARCA = (uid: string) => `[OPS ${uid}]`.toUpperCase();
 
 // ---------- leituras do Lieto ----------
-// Produtos que têm ficha técnica (CONJUNTOS) — o que pode ser produzido.
+// Produtos que têm ficha técnica (CONJUNTOS) — o que pode ser produzido. Inativo não entra (só o Cadastro mostra inativos).
 export async function catalogo() {
   return comConexao(async (c) => {
     const rows = await consultar(c, `select p.codpro, p.nompro, p.unipro, p.codbar, p.coddum, p.eantri, p.codint, p.proati,
         (select count(*) from conjuntos k where k.codpro = p.codpro and k.baiest = 'S') n
-      from produtos p where exists (select 1 from conjuntos k where k.codpro = p.codpro and k.baiest = 'S')`);
+      from produtos p where coalesce(p.proati, 'S') <> 'N' and exists (select 1 from conjuntos k where k.codpro = p.codpro and k.baiest = 'S')`);
     const ad = await adicionais(c);
     return rows.map((r) => ({ extras: cods(ad.get(txt(r.CODPRO))), fatores: fatores(ad.get(txt(r.CODPRO))), codpro: txt(r.CODPRO), nompro: txt(r.NOMPRO), unipro: txt(r.UNIPRO), codbar: txt(r.CODBAR), coddum: txt(r.CODDUM),
       eantri: txt(r.EANTRI), codint: txt(r.CODINT), ativo: txt(r.PROATI) !== "N", insumos: num(r.N) }));
@@ -58,6 +58,7 @@ function calcularInsumos(itens: Row[], qtd: number): Insumo[] {
 export async function simular(codpro: string, qtd: number) {
   if (!codpro) throw new Erro("Informe o produto.");
   const f = await comConexao((c) => lerFicha(c, codpro));
+  if (!f.produto.ativo) throw new Erro(`${f.produto.nompro} está inativo no Lieto. Produto inativo não entra em movimentação.`);
   if (!f.itens.length) throw new Erro(`${f.produto.nompro} não tem ficha técnica (CONJUNTOS) no Lieto.`);
   const insumos = calcularInsumos(f.itens, qtd > 0 ? qtd : 1);
   let saldos: Map<string, number> | null = null, aviso: string | null = null;

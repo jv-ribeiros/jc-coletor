@@ -59,7 +59,7 @@ export async function registrar(b: Row, u: Usuario) {
       if (q > r4(s.saiu - s.voltou)) throw new Erro(`${s.nompro}: saiu ${s.saiu}, já voltou ${s.voltou}. Não dá para retornar ${q}.`);
     }
   }
-  const ps = await M.lerProdutos(itens.map((i) => i.codpro));
+  const ps = await M.lerProdutos(itens.map((i) => i.codpro), true); // retorno de venda: entra mesmo se o produto ficou inativo
   const ex2 = M.porUid(uid); if (ex2) return { ...M.obter(ex2.id), repetido: true };
   const linhas = itens.flatMap((i, n) => { const p = ps.get(i.codpro)!; return [null, i.centro].map((c) => ({ ...M.linha(p, i.qtd, "E", "RETORNO ENTREGA", p.precus, c), codint: 0, ret: n })); });
   const nome = tipo === "R" ? `Romaneio ${numero}` : tipo === "P" ? `Pedido ${numero}` : "Avulso";

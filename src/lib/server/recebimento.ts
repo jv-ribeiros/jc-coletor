@@ -77,11 +77,11 @@ async function itensPedido(c: Conexao, n: number, comCodigos: boolean): Promise<
   return l.map((i) => { const cod = txt(i.CODPRO); return { codpro: cod, nompro: txt(i.NOMPRO), unipro: txt(i.UNIPRO), qtd: r4(num(i.Q)), con: 0, rec: 0, numrec: 0, vals: {}, vals2: {},
     codigos: [cod, txt(i.CODBAR), txt(i.CODDUM), txt(i.EANTRI), ...cods(ad?.get(cod))].filter(Boolean), fatores: fatores(ad?.get(cod)) }; });
 }
-// Produto de qualquer código que os coletores leem (o mesmo que o Cadastro procura)
+// Produto de qualquer código que os coletores leem (o mesmo que o Cadastro procura), só os ativos
 async function produtoDoCodigo(cod: string) {
   return comConexao(async (c) => {
-    const x = (await consultar(c, `select first 1 p.codpro, p.nompro, p.unipro, p.codbar, p.coddum, p.eantri from produtos p where p.codpro = ? or p.codbar = ? or p.coddum = ? or p.eantri = ?
-      or exists (select 1 from produtossimilares s where s.codpro = p.codpro and s.codbar = ? and s.proati = 'S')`, [cod.slice(0, 20), cod, cod.slice(0, 14), cod, cod]))[0];
+    const x = (await consultar(c, `select first 1 p.codpro, p.nompro, p.unipro, p.codbar, p.coddum, p.eantri from produtos p where coalesce(p.proati, 'S') <> 'N' and (p.codpro = ? or p.codbar = ? or p.coddum = ? or p.eantri = ?
+      or exists (select 1 from produtossimilares s where s.codpro = p.codpro and s.codbar = ? and s.proati = 'S'))`, [cod.slice(0, 20), cod, cod.slice(0, 14), cod, cod]))[0];
     if (!x) return null;
     const ad = await adicionais(c), cp = txt(x.CODPRO);
     return { codpro: cp, nompro: txt(x.NOMPRO), unipro: txt(x.UNIPRO), codigos: [cp, txt(x.CODBAR), txt(x.CODDUM), txt(x.EANTRI), ...cods(ad.get(cp))].filter(Boolean), fatores: fatores(ad.get(cp)) };

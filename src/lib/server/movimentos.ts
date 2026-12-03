@@ -20,11 +20,13 @@ type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
 export type Linha = { ret?: number; codmot?: number; codide?: number; codpro: string; codint: number; nompro: string; qtd: number; entsai: "E" | "S"; obs: string; precus: number; codset: number | null };
 export type Tipo = "transferencia" | "kit" | "transformacao" | "retorno" | "perda";
 
-export const lerProdutos = (cods: string[]) => comConexao(async (c) => {
+// Produto inativo no Lieto não entra em movimentação (só o Cadastro mostra inativos). O retorno aceita: a mercadoria vendida voltou.
+export const lerProdutos = (cods: string[], permitirInativo = false) => comConexao(async (c) => {
   const m = new Map<string, Row>();
   for (const cod of new Set(cods)) {
-    const p = (await consultar(c, "select codpro, codint, nompro, unipro, precus from produtos where codpro = ?", [cod]))[0];
+    const p = (await consultar(c, "select codpro, codint, nompro, unipro, precus, proati from produtos where codpro = ?", [cod]))[0];
     if (!p) throw new Erro(`Produto ${cod} não existe no Lieto.`);
+    if (!permitirInativo && txt(p.PROATI) === "N") throw new Erro(`${txt(p.NOMPRO)} (${cod}) está inativo no Lieto. Produto inativo não entra em movimentação.`);
     m.set(cod, { codpro: txt(p.CODPRO), codint: num(p.CODINT), nompro: txt(p.NOMPRO), unipro: txt(p.UNIPRO), precus: num(p.PRECUS) });
   }
   return m;

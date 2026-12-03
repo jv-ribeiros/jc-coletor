@@ -7,12 +7,13 @@
 // Fora do pedido pergunta e conta marcado; código sem cadastro anota e segue. Nada disto vai para o Lieto: a nota é ligada no painel.
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Check, ChevronLeft, CircleCheck, Delete, Menu, PackageOpen, ScanBarcode, X } from "lucide-react";
+import { Check, ChevronLeft, CircleCheck, Delete, Layers, Menu, PackageOpen, ScanBarcode, X } from "lucide-react";
 import { cx, useConfirm, useToast } from "@/components/ui";
 import { bip, novoUid } from "@/components/movimentos";
 import { BotaoG, Cabecalho, Esqueleto, Tela } from "@/components/coletor";
 import { ApiErro, api, chave, fatorLido, fq, ls, r4, type Row } from "@/lib/client";
 import { mascaraValidade, validadeIso, validadeTexto, validadeVencida } from "@/lib/paletes";
+import { bonito, tecla, termos, total, valorTermo } from "@/lib/conta";
 
 export default function Pagina() { return <Suspense><Inicio /></Suspense>; }
 
@@ -233,12 +234,8 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
     confirmar={(v) => { const p = pend; setPend(null); setTela("contar"); if (p.i.codpro) usarVal(p.i.codpro, v); p.depois(v); if (p.trocar) setMsg({ t: `Próximas leituras: ${nomeVal(chaveVal(v))}`, k: "ok" }); }} />;
 
   if (tela === "teclado" && at) { const v = valDe(at) || { validade: "", lote: "" }, k = chaveVal(v), outras = r4(at.contado - (at.vals[k] || 0)); return (
-    <Tela titulo="Quantidade" sub={at.nompro} voltar={() => setTela("contar")}
-      rodape={<BotaoG disabled={num === "" || isNaN(Number(num.replace(",", ".")))} onClick={() => { const n = r4(Number(num.replace(",", "."))); setTela("contar"); contar(at, v, n, "fixa", "Quantidade digitada"); }}>Confirmar</BotaoG>}>
-      <div className="visor tabular">{num || "0"}<small>{cq ? `de ${fq(at.qtd)} ` : ""}{at.unipro}</small></div>
-      {!at.semcad && <div className="secao !mt-0 text-center">{nomeVal(k)}{outras > 0 ? ` · mais ${fq(outras)} em outras validades` : ""}</div>}
-      <div className="teclas">{["1", "2", "3", "4", "5", "6", "7", "8", "9", ",", "0", "⌫"].map((t) => <button key={t} aria-label={t === "⌫" ? "Apagar" : t} onMouseDown={(e) => e.preventDefault()} onClick={() => setNum((x) => (t === "⌫" ? x.slice(0, -1) : t === "," && (!x || x.includes(",")) ? x : (x + t).slice(0, 10)))}>{t === "⌫" ? <Delete /> : t}</button>)}</div>
-    </Tela>
+    <Calculadora item={at} cq={cq} rotulo={at.semcad ? "" : `${nomeVal(k)}${outras > 0 ? ` · mais ${fq(outras)} em outras validades` : ""}`} voltar={() => setTela("contar")}
+      confirmar={(n) => { setTela("contar"); contar(at, v, n, "fixa", "Quantidade digitada"); }} />
   ); }
 
   if (tela === "codigo") return (
@@ -330,6 +327,83 @@ function Validade({ item, voltar, confirmar }: { item: Row; voltar: () => void; 
       <div className="teclas cp">{["1", "2", "3", "4", "5", "6", "7", "8", "9", "Lote", "0", "⌫"].map((t) => <button key={t} disabled={sem && t !== "Lote"} className={cx(t === "Lote" && "!text-[17px]", t === "Lote" && comLote && "!bg-[var(--color-brand-800)] !text-white")} aria-label={t === "⌫" ? "Apagar" : t}
         onMouseDown={(e) => e.preventDefault()} onClick={() => (t === "Lote" ? setComLote((x) => !x) : setD((x) => (t === "⌫" ? x.slice(0, -1) : (x + t).slice(0, 8))))}>{t === "⌫" ? <Delete /> : t}</button>)}</div>
       <button className={cx("semval", sem && "on")} onClick={() => setSem((x) => !x)}><i>{sem && <Check />}</i>Produto sem validade</button>
+    </Tela>
+  );
+}
+
+// Digitar a quantidade: a mesma calculadora da contagem de inventário. Conta com × e + (5 × 40 + 3 × 12 + 7) e o PALETE, que monta
+// paletes × camadas × caixas por camada com o mesmo teclado (a montagem vem do Cadastro; sem acesso, a última deste aparelho).
+function Calculadora({ item, cq, rotulo, voltar, confirmar }: { item: Row; cq: boolean; rotulo: string; voltar: () => void; confirmar: (n: number) => void }) {
+  const [expr, setExpr] = useState(""), [pal, setPal] = useState<{ p: string; c: string; l: string } | null>(null), [campo, setCampo] = useState<"p" | "c" | "l">("p");
+  const virgem = useRef(true), ref = useRef<HTMLInputElement>(null), toast = useToast();
+  const vTotal = total(expr), ts = termos(expr);
+  useEffect(() => { ref.current?.focus({ preventScroll: true }); }, []);
+  const proximo = () => { setCampo((c) => (c === "p" ? "c" : "l")); virgem.current = true; };
+  function apertar(k: string) {
+    if (pal) { // com o palete aberto, o teclado digita no campo marcado
+      if (k === "×") return proximo();
+      if (!/^\d$/.test(k) && k !== "⌫" && k !== "C") return;
+      const novo = virgem.current; virgem.current = false;
+      setPal((x) => x && { ...x, [campo]: k === "C" ? "" : k === "⌫" ? x[campo].slice(0, -1) : ((novo ? "" : x[campo]) + k).slice(0, 6) });
+      return;
+    }
+    setExpr((x) => tecla(x, k));
+  }
+  function abrirPalete() {
+    if (pal) { setPal(null); return; }
+    setCampo("p"); virgem.current = true;
+    const salvo = ls.get<{ c: string; l: string } | null>("pal." + item.codpro, null);
+    setPal({ p: "1", c: salvo?.c ?? "", l: salvo?.l ?? "" });
+    if (item.codpro) api<Row>(`cadastro/${encodeURIComponent(item.codpro)}/palete`).then((m) => { if (m?.camadas) setPal((x) => x && (x.c || x.l ? x : { ...x, c: String(m.camadas), l: String(m.caixas) })); }).catch(() => {});
+  }
+  function somarPalete() {
+    if (!pal) return;
+    if (campo !== "l") return proximo();
+    const n = [pal.p, pal.c, pal.l].map((x) => Number(x.replace(",", ".")));
+    if (!n.every((x) => x > 0)) { toast("Preencha paletes, camadas e caixas por camada.", "erro"); return; }
+    if (item.codpro) ls.set("pal." + item.codpro, { c: pal.c, l: pal.l });
+    setExpr((x) => (x && !/[+*]$/.test(x) ? x + "+" : x) + `${pal.p}*${pal.c}*${pal.l}`);
+    setPal(null);
+  }
+  const ok = !isNaN(vTotal) && vTotal >= 0;
+  return (
+    <Tela titulo="Quantidade" sub={item.nompro} voltar={voltar}
+      rodape={pal ? <BotaoG onClick={somarPalete}>{campo === "l" ? "Somar paletes" : "Próximo"}</BotaoG>
+        : <BotaoG disabled={!ok} onClick={() => confirmar(r4(vTotal))}>{ok ? `Confirmar ${fq(vTotal)} ${item.unipro}` : "Confirmar"}</BotaoG>}>
+      <div className="visor val tabular">
+        <input ref={ref} value={bonito(expr)} inputMode="none" autoComplete="off" placeholder="0" aria-label="Conta"
+          onChange={(e) => setExpr(e.target.value.replace(/[x×]/gi, "*").replace(/\s/g, "").replace(/[^\d.,+*]/g, "").replace(/\./g, ","))}
+          onKeyDown={(e) => {
+            if (pal) { e.preventDefault(); if (e.key === "Enter") somarPalete(); else if (e.key === "Escape") setPal(null); else if (e.key === "Backspace") apertar("⌫"); else apertar(e.key === "*" || e.key.toLowerCase() === "x" ? "×" : e.key); return; }
+            if (e.key === "Enter" && ok) { e.preventDefault(); confirmar(r4(vTotal)); } else if (e.key === "Escape") voltar();
+          }}
+          className="w-full bg-transparent text-center font-mono text-[18px] font-normal tracking-normal text-muted outline-none" />
+        <span>{isNaN(vTotal) ? (expr ? "…" : "0") : fq(vTotal)}<small> {cq ? `de ${fq(item.qtd)} ` : ""}{item.unipro}</small></span>
+      </div>
+      {rotulo && <div className="secao !mt-0 text-center">{rotulo}</div>}
+      <div className="teclas cp" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
+        {["7", "8", "9", "×", "4", "5", "6", "+", "1", "2", "3", "⌫", ",", "0", "C"].map((t) => (
+          <button key={t} aria-label={t === "⌫" ? "Apagar" : t === "C" ? "Limpar" : t} onMouseDown={(e) => e.preventDefault()} onClick={() => apertar(t)}
+            className={cx(t === "×" || t === "+" ? "!bg-brand-100 text-brand-800" : t === "⌫" || t === "C" ? "!bg-slate-200 text-slate-700" : "")}>{t === "⌫" ? <Delete /> : t}</button>
+        ))}
+        <button onMouseDown={(e) => e.preventDefault()} onClick={abrirPalete} className="!bg-amber-100 text-amber-900"><span className="grid place-items-center"><Layers className="!size-6" /><span className="text-[11px] font-bold">PALETE</span></span></button>
+      </div>
+      {pal && (
+        <div className="cx">
+          <div className="mb-2 flex items-center gap-2 text-[14px] font-semibold"><Layers className="size-4" />Palete<button onClick={() => setPal(null)} className="ml-auto rounded-lg bg-slate-100 px-3 py-1.5 text-[13px] font-medium">Cancelar</button></div>
+          <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-end gap-1.5">
+            {([["p", "Paletes"], ["c", "Camadas"], ["l", "Cx/camada"]] as const).map(([k, n], i) => (
+              <div key={k} className="contents">
+                {i > 0 && <span className="pb-3 text-center text-lg font-bold text-muted">×</span>}
+                <button onClick={() => { setCampo(k); virgem.current = true; }}><span className="block text-[11px] font-medium text-muted">{n}</span>
+                  <span className={cx("flex h-12 w-full items-center justify-center rounded-lg border-2 bg-white text-xl font-bold", campo === k ? "border-brand-600" : "border-line")}>{pal[k] || " "}</span></button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {/* a conta, termo a termo, para conferir antes de confirmar */}
+      {ts.length > 1 && <div className="cx text-[15px]">{ts.map((t, i) => <div key={i} className="flex justify-between"><span className="text-muted">{bonito(t)}</span><span className="font-semibold tabular">{isNaN(valorTermo(t)) ? "…" : fq(valorTermo(t))}</span></div>)}</div>}
     </Tela>
   );
 }

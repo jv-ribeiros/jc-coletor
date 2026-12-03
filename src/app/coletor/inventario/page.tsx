@@ -15,6 +15,7 @@ import { Observacao } from "@/components/observacao";
 import { usePode } from "@/components/topo";
 import { FinalizarEtapa } from "@/components/finalizar-etapa";
 import { NOME_ETAPA, api, chave, fq, frs, ls, nomeFator, r4, sessao, type Row } from "@/lib/client";
+import { bonito, termos, total, valorTermo } from "@/lib/conta";
 
 type Leitura = { uid: string; inv: number; etapa: number; local: string; codigo: string; codpro: string; nome: string; un: string; qtd: number; em: string; erro?: string };
 type Catalogo = { id: number; descricao: string; etapa: string; etapaNum: number; prods: Record<string, [string, string, string]>; codigos: Record<string, string>; fatores?: Record<string, number> };
@@ -25,20 +26,7 @@ const agoraStr = () => { const d = new Date(), p = (n: number) => String(n).padS
 const novoUid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
 
-// ---------- quantidade: soma de termos, cada termo pode ser multiplicação (5×40 + 3×12 + 7) ----------
-const termos = (expr: string) => expr.replace(/,/g, ".").split("+").filter((t) => t !== "");
-function valorTermo(t: string) {
-  const f = t.split("*");
-  if (f.some((x) => x === "" || isNaN(Number(x)))) return NaN;
-  return f.reduce((m, x) => m * Number(x), 1);
-}
-function total(expr: string) {
-  if (!expr) return NaN;
-  const ts = termos(expr);
-  if (!ts.length || /[+*]$/.test(expr)) return NaN;
-  return Math.round(ts.reduce((a, t) => a + valorTermo(t), 0) * 1e4) / 1e4;
-}
-const bonito = (t: string) => t.replace(/\*/g, " × ").replace(/\./g, ",");
+// quantidade: soma de termos, cada termo pode ser multiplicação (5×40 + 3×12 + 7): ver @/lib/conta (o recebimento usa a mesma)
 
 let ac: AudioContext | undefined, somLigado = true;
 function bip(ok: boolean) {

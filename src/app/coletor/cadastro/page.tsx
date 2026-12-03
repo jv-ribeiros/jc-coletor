@@ -11,16 +11,18 @@ import { api, fq, type Row } from "@/lib/client";
 const NOMES: [string, string, "text" | "decimal"][] = [["nompro", "Descrição", "text"], ["caixa", "Qtd por caixa", "decimal"], ["pesbru", "Peso bruto (kg)", "decimal"], ["pesliq", "Peso líquido (kg)", "decimal"], ["locpro", "Local", "text"], ["obspro", "Observação", "text"]];
 
 export default function Pagina() {
-  const [b, setB] = useState(""), [l, setL] = useState<Row[]>([]), [p, setP] = useState<Row | null>(null), [aba, setAba] = useState("dados"); const toast = useToast(), ref = useRef<HTMLInputElement>(null);
+  const [b, setB] = useState(""), [l, setL] = useState<Row[]>([]), [p, setP] = useState<Row | null>(null), [aba, setAba] = useState("dados"), [inativos, setInativos] = useState(false); const toast = useToast(), ref = useRef<HTMLInputElement>(null);
   const abrir = async (c: string) => { try { setP(await api(`cadastro/${encodeURIComponent(c)}`)); setB(""); setL([]); } catch (e) { toast((e as Error).message, "erro"); } };
   async function buscar(e: React.FormEvent) {
     e.preventDefault(); if (!b.trim()) return;
-    try { const r = await api<Row[]>(`cadastro?q=${encodeURIComponent(b)}`); if (r.length === 1) abrir(r[0].codpro); else { setL(r); if (!r.length) toast("Nada encontrado.", "erro"); } } catch (x) { toast((x as Error).message, "erro"); }
+    try { const r = await api<Row[]>(`cadastro?q=${encodeURIComponent(b)}${inativos ? "&inativos=1" : ""}`); if (r.length === 1) abrir(r[0].codpro); else { setL(r); if (!r.length) toast(inativos ? "Nada encontrado." : "Nada encontrado entre os ativos. Marque \u201cMostrar inativos\u201d para procurar também neles.", "erro"); } } catch (x) { toast((x as Error).message, "erro"); }
   }
   return (
-    <Tela titulo="Cadastro" sub={p ? `${p.codpro} · ${p.valores.nompro}` : "Nenhum produto aberto"} abas={[{ k: "dados", n: "Dados" }, { k: "barras", n: "Barras" }, { k: "receita", n: "Receita" }, { k: "palete", n: "Palete" }]} aba={aba} mudar={setAba}>
+    <Tela titulo="Cadastro" sub={p ? `${p.codpro} · ${p.valores.nompro}${p.ativo === false ? " · INATIVO" : ""}` : "Nenhum produto aberto"} abas={[{ k: "dados", n: "Dados" }, { k: "barras", n: "Barras" }, { k: "receita", n: "Receita" }, { k: "palete", n: "Palete" }]} aba={aba} mudar={setAba}>
       <form onSubmit={buscar} className="flex gap-2"><input ref={ref} autoFocus className={campoCol} placeholder="Leia o código ou digite o nome" value={b} onChange={(e) => setB(e.target.value)} /><Button size="lg" disabled={!b.trim()}>Buscar</Button></form>
-      {l.length > 0 && <div className="border border-line bg-white">{l.map((x) => <button key={x.codpro} onClick={() => abrir(x.codpro)} className="block w-full border-b border-line p-3 text-left text-sm last:border-0"><b>{x.nompro}</b><span className="block text-muted">{x.codpro}</span></button>)}</div>}
+      {/* inativos só aparecem aqui, e só quando pedidos: nas movimentações eles não entram */}
+      <label className="flex items-center gap-2 px-1 text-[15px]"><input type="checkbox" className="size-5" checked={inativos} onChange={(e) => { setInativos(e.target.checked); setL([]); }} />Mostrar inativos</label>
+      {l.length > 0 && <div className="border border-line bg-white">{l.map((x) => <button key={x.codpro} onClick={() => abrir(x.codpro)} className="block w-full border-b border-line p-3 text-left text-sm last:border-0"><b>{x.nompro}</b>{x.ativo === false && <span className="ml-2 rounded bg-rose-100 px-1.5 text-[12px] font-semibold text-rose-800">INATIVO</span>}<span className="block text-muted">{x.codpro}</span></button>)}</div>}
       <div className={aba === "dados" ? "" : "hidden"}><Dados key={p?.codpro || "-"} p={p} mudou={setP} /></div>
       <div className={aba === "barras" ? "" : "hidden"}><Barras key={p?.codpro || "-"} p={p} mudou={setP} /></div>
       <div className={aba === "receita" ? "" : "hidden"}><Receita key={p?.codpro || "-"} p={p} /></div>

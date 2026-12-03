@@ -35,19 +35,20 @@ function lerMulti(b: Record<string, unknown>) {
 
 // Onde um código já é usado (qualquer campo que os coletores leem)
 async function donos(t: Conexao, cod: string) {
-  const l = await consultar(t, `select p.codpro, p.nompro from produtos p where p.codpro = ? or p.codbar = ? or p.coddum = ? or p.eantri = ?
+  const l = await consultar(t, `select p.codpro, p.nompro, p.proati from produtos p where p.codpro = ? or p.codbar = ? or p.coddum = ? or p.eantri = ?
     or exists (select 1 from produtossimilares s where s.codpro = p.codpro and s.codbar = ? and s.proati = 'S')`, [cod.slice(0, 20), cod, cod.slice(0, 14), cod, cod]);
-  return l.map((r) => ({ codpro: txt(r.CODPRO), nompro: txt(r.NOMPRO) }));
+  return l.map((r) => ({ codpro: txt(r.CODPRO), nompro: txt(r.NOMPRO), ativo: txt(r.PROATI) !== "N" }));
 }
 
-export async function buscar(q: string) {
+// Inativos só com a opção "Mostrar inativos" (o Cadastro é o único lugar onde aparecem)
+export async function buscar(q: string, inativos = false) {
   const b = q.trim().toUpperCase();
   if (!b) return [];
   return comConexao(async (t) => {
-    const d = await donos(t, b);
+    const d = (await donos(t, b)).filter((x) => inativos || x.ativo);
     if (d.length) return d;
     const ps = b.split(/\s+/).slice(0, 5);
-    return (await consultar(t, `select first 30 codpro, nompro from produtos where proati = 'S' and ${ps.map(() => "nompro containing ?").join(" and ")} order by nompro`, ps)).map((r) => ({ codpro: txt(r.CODPRO), nompro: txt(r.NOMPRO) }));
+    return (await consultar(t, `select first 30 codpro, nompro, proati from produtos where ${inativos ? "" : "coalesce(proati, 'S') <> 'N' and "}${ps.map(() => "nompro containing ?").join(" and ")} order by nompro`, ps)).map((r) => ({ codpro: txt(r.CODPRO), nompro: txt(r.NOMPRO), ativo: txt(r.PROATI) !== "N" }));
   });
 }
 
