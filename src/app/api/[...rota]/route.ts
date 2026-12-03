@@ -283,6 +283,7 @@ const rotas: [string, string, Handler][] = [
   ["GET", "etiquetas/volume/:pedido", ({ p }) => IM.previaAdesivo(Number(p[0]))],
   ["GET", "etiquetas/config", () => IM.configEtiquetas()],
   ["POST", "etiquetas/paletes", ({ body, usuario }) => IM.imprimirPaletes(body, usuario!)],
+  ["POST", "etiquetas/folhas-a4", ({ body, usuario }) => IM.imprimirFolhasA4(body, usuario!)],
   ["GET", "etiquetas/producoes", ({ q }) => P.paraEtiquetas(q.get("q") || "")],
   ["GET", "etiquetas/recebimentos", ({ q }) => RB.paraEtiquetas(q.get("q") || "")],
   ["GET", "etiquetas/recebimento/:id", ({ p }) => RB.etiquetas(Number(p[0]))],

@@ -79,12 +79,12 @@ function navegador() {
   if (!x) throw new Erro("O servidor não tem o Microsoft Edge (nem o Chrome) para desenhar a etiqueta. Instale o Edge no servidor.");
   return x;
 }
-function capturar(exe: string, arqHtml: string, png: string, w: number, h: number, escala: number) {
+function capturar(exe: string, arqHtml: string, png: string, w: number, h: number, escala: number, extra: string[] = []) {
   return new Promise<void>((ok, falha) => {
     const perfil = path.join(os.tmpdir(), "jc-etiquetas-edge");
     const p = spawn(exe, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
       "--allow-file-access-from-files", `--user-data-dir=${perfil}`, `--force-device-scale-factor=${escala}`, `--window-size=${w},${h}`,
-      "--virtual-time-budget=4000", "--run-all-compositor-stages-before-draw", `--screenshot=${png}`, new URL(`file:///${arqHtml.replace(/\\/g, "/")}`).href], { windowsHide: true, stdio: "ignore" });
+      "--virtual-time-budget=4000", "--run-all-compositor-stages-before-draw", ...extra, `--screenshot=${png}`, new URL(`file:///${arqHtml.replace(/\\/g, "/")}`).href], { windowsHide: true, stdio: "ignore" });
     const t = setTimeout(() => { p.kill(); falha(new Erro("O Edge do servidor não desenhou a etiqueta em 40 s.")); }, 40000);
     p.on("error", (e) => { clearTimeout(t); falha(new Erro(`Não consegui abrir o Edge do servidor: ${e.message}`)); });
     p.on("exit", () => { clearTimeout(t); fs.existsSync(png) ? ok() : falha(new Erro("O Edge do servidor não gerou a imagem da etiqueta.")); });
@@ -122,6 +122,65 @@ async function desenharAgora(l: Layout, dados: Record<string, unknown>[], dpi: n
     }
     return out;
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+// Folha A4 (impressora de folha com IP ou compartilhada): o coletor manda a página já montada (as meias folhas com as letras já medidas,
+// o CSS delas e a fonte embutida). O Edge do servidor fotografa cada página A4 a 300 dpi e ela vai em PCL (imagem preto e branco),
+// a língua que toda laser entende. (PDF direto travou a Brother DCP-L5652DN em 03/12/2026: ela reiniciou ao receber.)
+// Sem rede no Edge: a página só usa o que veio dentro dela.
+export async function pclA4(pagina: string, paginas: number): Promise<Buffer> {
+  const fila = (g.__etqFila ?? Promise.resolve()).then(() => pclAgora(pagina, paginas));
+  g.__etqFila = fila.catch(() => {});
+  return fila;
+}
+const DPI_A4 = 300, POR_FOTO = 2;
+async function pclAgora(pagina: string, paginas: number): Promise<Buffer> {
+  const exe = navegador(), dir = fs.mkdtempSync(path.join(os.tmpdir(), "jc-a4-")), escala = DPI_A4 / 96;
+  const W = Math.round((210 / 25.4) * DPI_A4), H = Math.round((297 / 25.4) * DPI_A4); // 2480 × 3508
+  const wc = Math.round((210 / 25.4) * 96), hc = Math.round((297 / 25.4) * 96);
+  // na foto vale o CSS de impressão (é ele que monta as páginas A4); cada página com 297 mm exatos, uma embaixo da outra
+  const base = pagina.replace(/@media print\s*\{/g, "@media all{").replace("</head>", `<style>html,body{overflow:hidden}.fpal-papel .a4{height:297mm!important;break-after:auto!important}</style></head>`);
+  // PCL: a página lógica do A4 começa 1/4" (75 pontos) para dentro e tem 2338 pontos de largura; a folha inteira é reduzida para caber
+  // na área que a impressora alcança, centralizada (a margem fica ~6 mm em volta; as linhas da folha não são cortadas)
+  const larg = 2338 - 24, k = larg / W, alt = Math.round(H * k), bpr = Math.ceil(larg / 8), y0 = Math.round((H - alt) / 2), x0 = 12;
+  const esc = (s: string) => Buffer.from(`\x1b${s}`, "latin1"), partes: Buffer[] = [esc("E"), esc("&l26A"), esc("&l0O"), esc("&l0E"), esc(`*t${DPI_A4}R`)];
+  try {
+    for (let p0 = 0; p0 < paginas; p0 += POR_FOTO) {
+      const n = Math.min(POR_FOTO, paginas - p0), html = path.join(dir, `p${p0}.html`), png = path.join(dir, `p${p0}.png`);
+      fs.writeFileSync(html, base.replace("</head>", `<style>.fpal-papel .a4{display:none!important}.fpal-papel .a4:nth-child(n+${p0 + 1}):nth-child(-n+${p0 + n}){display:block!important}</style></head>`));
+      await capturar(exe, html, png, wc, hc * n, escala, ["--host-resolver-rules=MAP * ~NOTFOUND"]);
+      const im = lerPng(fs.readFileSync(png)), sx = im.w / W, sy = im.h / (H * n);
+      for (let e = 0; e < n; e++) {
+        if (p0 + e) partes.push(Buffer.from("\f", "latin1"));
+        partes.push(esc(`*p${x0}x${y0}Y`), esc("*r1A"), esc("*b2M"));
+        const linha = Buffer.alloc(bpr);
+        for (let y = 0; y < alt; y++) {
+          linha.fill(0);
+          const yi = Math.min(im.h - 1, Math.floor((e * H + (y + 0.5) / k) * sy)) * im.w;
+          for (let x = 0; x < larg; x++) if (im.lum[yi + Math.min(im.w - 1, Math.floor(((x + 0.5) / k) * sx))] < 128) linha[x >> 3] |= 0x80 >> (x & 7);
+          const c = packbits(linha);
+          partes.push(esc(`*b${c.length}W`), c);
+        }
+        partes.push(esc("*rB"));
+      }
+    }
+    partes.push(Buffer.from("\f", "latin1"), esc("E"));
+    return Buffer.concat(partes);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+// compressão PCL modo 2 (TIFF PackBits): linha branca vira 2 bytes por bloco de 128
+function packbits(b: Buffer) {
+  const out: number[] = [];
+  let i = 0;
+  while (i < b.length) {
+    let r = 1;
+    while (i + r < b.length && r < 128 && b[i + r] === b[i]) r++;
+    if (r > 1) { out.push(257 - r, b[i]); i += r; continue; }
+    const ini = i;
+    while (i < b.length && i - ini < 128 && !(i + 1 < b.length && b[i + 1] === b[i])) i++;
+    out.push(i - ini - 1, ...b.subarray(ini, i));
+  }
+  return Buffer.from(out);
 }
 
 // ---------- linguagens ----------

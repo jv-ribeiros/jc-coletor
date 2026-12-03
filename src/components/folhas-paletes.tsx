@@ -6,7 +6,8 @@
 // Divide pela montagem do cadastro (camadas × caixas por camada): N folhas cheias + a da sobra; só muda a quantidade e o nº do palete.
 // Sem validade (e sem marcar "Produto sem validade") não imprime: folha sem validade no aéreo é o erro que a folha existe para evitar.
 // Com impressora de etiqueta escolhida para a função (Sistema › Impressoras › O que sai em cada uma), sai uma etiqueta por palete nela,
-// com o layout HTML da função; sem, sai a meia folha A4 pela impressora do Android, como antes.
+// com o layout HTML da função; com impressora de folha A4, as meias folhas vão para ela pelo servidor (PDF, sem janela de impressão);
+// sem nenhuma, sai a meia folha A4 pela impressora do Android, como antes.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, CircleAlert, LoaderCircle, Printer } from "lucide-react";
 import { cx, useToast } from "@/components/ui";
@@ -36,9 +37,12 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
   const toast = useToast();
   const [por, setPor] = useState(""), [cam, setCam] = useState(""), [cx_, setCx] = useState(""), [salvar, setSalvar] = useState(true), [comSobra, setComSobra] = useState(true), [oc, setOc] = useState(false);
   const [val, setVal] = useState(""), [semVal, setSemVal] = useState(false), [cadSalvo, setCadSalvo] = useState<DadosFolha["palete"]>(null);
-  // impressora de etiqueta desta função (null = folha A4 pelo coletor)
-  const [impressora, setImpressora] = useState<string | null>(null);
-  useEffect(() => { api<Record<string, string | null>>("etiquetas/config").then((c) => setImpressora(c[funcao] || null)).catch(() => {}); }, [funcao]);
+  // impressora desta função (null = folha A4 pelo coletor); a4 = é de folha: as meias folhas vão para ela pelo servidor
+  const [impressora, setImpressora] = useState<string | null>(null), [a4, setA4] = useState(false), papel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    api<{ producao: string | null; recebimento: string | null; a4?: Record<string, boolean> }>("etiquetas/config")
+      .then((c) => { setImpressora(c[funcao] || null); setA4(!!c.a4?.[funcao]); }).catch(() => {});
+  }, [funcao]);
 
   useEffect(() => {
     if (!d) return;
@@ -74,6 +78,12 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
       }
       try { await registrar(iso, folhas.length); }
       catch (e) { toast(`Não registrou a impressão: ${(e as Error).message} As folhas saem do mesmo jeito.`, "erro"); }
+      if (impressora && a4) {
+        if (!papel.current) throw new Error("As folhas ainda não estão prontas. Tente de novo.");
+        const r = await api<{ ok: boolean; n: number; erro?: string; segundos?: number }>("etiquetas/folhas-a4", { funcao, titulo: d.nompro || d.codpro, folhas: folhas.length, html: await paginaA4(papel.current) });
+        toast(r.ok ? `${r.n} ${r.n === 1 ? "folha enviada" : "folhas enviadas"} para ${impressora} em ${r.segundos} s.` : `Não saiu: ${r.erro}`, r.ok ? undefined : "erro");
+        return;
+      }
       if (impressora) {
         const r = await api<{ ok: boolean; n: number; erro?: string; segundos?: number }>("etiquetas/paletes", { funcao, titulo: d.nompro, folhas: folhas.map((f) => ({
           produto: d.nompro || d.codpro, codigo: d.codpro, unidade: d.unipro, validade: textoVal, quantidade: fq(f.qtd), palete: f.pal, rodape1: d.rodape[0] || "", rodape2: d.rodape[1] || "", ean: d.ean || "" })) });
@@ -150,7 +160,7 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
         {d && (
           <div className="rodape">
             <button onClick={imprimir} disabled={!!falta || oc} className="bt1 flex items-center justify-center gap-2">
-              {oc ? <LoaderCircle className="size-6 animate-spin" /> : falta || <><Printer className="size-6" />{impressora ? `Imprimir ${folhas.length} ${folhas.length === 1 ? "etiqueta" : "etiquetas"} na ${impressora}` : `Imprimir ${folhas.length} ${folhas.length === 1 ? "folha" : "folhas"}`}</>}
+              {oc ? <LoaderCircle className="size-6 animate-spin" /> : falta || <><Printer className="size-6" />{impressora ? `Imprimir ${folhas.length} ${a4 ? (folhas.length === 1 ? "folha" : "folhas") : folhas.length === 1 ? "etiqueta" : "etiquetas"} na ${impressora}` : `Imprimir ${folhas.length} ${folhas.length === 1 ? "folha" : "folhas"}`}</>}
             </button>
           </div>
         )}
@@ -161,7 +171,7 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
 
       {/* papel: A4 em pé, duas meias folhas de 210 × 148,5 mm. Só aparece na impressão. */}
       {d && !demais && !falta && (
-        <div className={cx("fpal fpal-papel", fontePalete.variable)}>
+        <div ref={papel} className={cx("fpal fpal-papel", fontePalete.variable)}>
           {Array.from({ length: Math.ceil(folhas.length / 2) }, (_, k) => (
             <div key={k} className="a4">{folhas.slice(2 * k, 2 * k + 2).map((f) => <div key={f.sobra ? "s" : f.n}>{folha(f.qtd, f.pal, tam)}</div>)}</div>
           ))}
@@ -169,6 +179,41 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
       )}
     </>
   );
+}
+
+// Página das meias folhas para a impressora de folha A4: as folhas como estão (letras já medidas), só o CSS delas e a fonte embutida
+// (o Edge do servidor que faz o PDF não acessa a rede).
+async function paginaA4(el: HTMLElement) {
+  const nomes = fontePalete.style.fontFamily.split(",").map((x) => x.trim().replace(/^['"]|['"]$/g, ""));
+  const classes = fontePalete.variable.split(/\s+/).filter(Boolean).map((c) => `.${c}`);
+  const serve = (t: string) => t.includes("fpal") || classes.some((c) => t.includes(c));
+  const embutir = async (css: string, base: string) => {
+    let out = css;
+    for (const m of [...css.matchAll(/url\((["']?)([^"')]+)\1\)/g)]) {
+      if (m[2].startsWith("data:")) continue;
+      const blob = await (await fetch(new URL(m[2], base))).blob();
+      const dataUrl = await new Promise<string>((ok, falha) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => falha(r.error); r.readAsDataURL(blob); });
+      out = out.replace(m[0], `url("${dataUrl}")`);
+    }
+    return out;
+  };
+  const varrer = async (rs: CSSRuleList, base: string): Promise<string> => {
+    let out = "";
+    for (const r of Array.from(rs)) {
+      if (r instanceof CSSFontFaceRule) { if (nomes.includes(r.style.getPropertyValue("font-family").trim().replace(/^['"]|['"]$/g, ""))) out += await embutir(r.cssText, base); }
+      else if (r instanceof CSSMediaRule) { const x = await varrer(r.cssRules, base); if (x) out += `@media ${r.conditionText}{${x}}`; }
+      else if (r instanceof CSSSupportsRule) { const x = await varrer(r.cssRules, base); if (x) out += `@supports ${r.conditionText}{${x}}`; }
+      else if (r instanceof CSSGroupingRule) out += await varrer(r.cssRules, base); // @layer: achatado
+      else if (r instanceof CSSStyleRule && serve(r.selectorText)) out += r.cssText;
+    }
+    return out;
+  };
+  let css = "";
+  for (const ss of Array.from(document.styleSheets)) {
+    let rs: CSSRuleList; try { rs = ss.cssRules; } catch { continue; }
+    css += await varrer(rs, ss.href || location.href);
+  }
+  return `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4 portrait;margin:0}html,body{margin:0;padding:0;background:#fff}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}${css}.fpal-papel{display:block!important}</style></head><body>${el.outerHTML}</body></html>`;
 }
 
 // tamanho das letras, em pt: nome, validade, palete e, por quantidade, a quantidade

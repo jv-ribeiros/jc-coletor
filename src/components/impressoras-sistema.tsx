@@ -61,7 +61,7 @@ export function ImpressorasSistema({ admin }: { admin: boolean }) {
             <tbody>{d.impressoras.map((i: Row) => <tr key={i.id} className="border-b border-line align-top">
               <td className="py-2.5 pr-3 font-semibold">{i.nome}{usos(i.id).length > 0 && <span className="block text-[12px] font-normal text-muted">{usos(i.id).join(" · ")}</span>}</td>
               <td className="py-2.5 pr-3">{i.onde === "PC" ? <>No USB do computador <b>{i.pc}</b></> : <>Na rede, IP <b>{i.ip}</b></>}<span className="block text-[12px] text-muted">{i.onde === "PC" ? i.caminho : `porta ${i.porta}`}</span></td>
-              <td className="py-2.5 pr-3">{TIPO[i.tipo as Form["tipo"]] || i.tipo}<span className="block text-[12px] text-muted">{i.tipo === "A4" ? "ainda não imprime nada" : i.tipo === "DRIVER" ? "pelo Windows (mais lento)" : `${i.dpi} dpi`}</span></td>
+              <td className="py-2.5 pr-3">{TIPO[i.tipo as Form["tipo"]] || i.tipo}<span className="block text-[12px] text-muted">{i.tipo === "A4" ? "meias folhas dos paletes, em PDF" : i.tipo === "DRIVER" ? "pelo Windows (mais lento)" : `${i.dpi} dpi`}</span></td>
               <td className="py-2.5 pr-3">{i.ultimo_em ? tag(i.ultimo_ok ? OK : ER, i.ultimo_ok ? (i.tipo !== "A4" ? "Imprimiu" : "Respondeu") : "Falhou") : tag(CZ, "Sem teste")}
                 {i.ultimo_em && <span className="block max-w-[280px] text-[12px] text-muted">{quando(i.ultimo_em)} · {i.ultimo_msg}</span>}</td>
               <td className="whitespace-nowrap py-2 text-right">{admin && <><Button size="sm" variant="secondary" loading={testando === i.id} onClick={() => testar(i)}>{i.tipo !== "A4" ? "Imprimir teste" : "Testar conexão"}</Button>{" "}
@@ -72,18 +72,20 @@ export function ImpressorasSistema({ admin }: { admin: boolean }) {
         <h3 className="mt-5 text-sm font-semibold">O que sai em cada uma</h3>
         <p className="text-[12.5px] text-muted">Os layouts são os arquivos da pasta <b>{d.pastaLayouts}</b>, um por empresa (142, 180, 181…). Trocar um arquivo vale na hora, sem atualizar o sistema.</p>
         <div className="mt-2 grid gap-2">{(d.funcoes as Row[]).map((x) => {
-          const v = fn[x.id] || { impressora: "", layout: "", auto: true }, ls = (d.layouts as Row[]).filter((l) => l.funcao === x.layout);
+          const v = fn[x.id] || { impressora: "", layout: "", auto: true }, ls = (d.layouts as Row[]).filter((l) => l.funcao === x.funcao);
           const muda = (p: Partial<Fn>) => setFn((a) => ({ ...a, [x.id]: { ...v, ...p } }));
+          // paletes também saem em folha A4 (as meias folhas); o adesivo de volume só em etiqueta
+          const opcoes = x.funcao === "palete" ? (d.impressoras as Row[]) : etiquetas, folhaA4 = (d.impressoras as Row[]).some((i) => String(i.id) === String(v.impressora) && i.tipo === "A4");
           return <div key={x.id} className="grid items-center gap-x-3 gap-y-1.5 rounded-lg border border-line p-3 text-sm md:grid-cols-[230px_200px_1fr]">
             <div><b>{x.nome}</b><span className="block text-[12px] text-muted">{x.dica}</span></div>
             <select className={inputCls} disabled={!admin} value={v.impressora} onChange={(e) => muda({ impressora: e.target.value })}>
-              <option value="">{x.id === "volume" ? "Nenhuma (não imprime)" : "Nenhuma (folha A4 pelo coletor)"}</option>{etiquetas.map((i: Row) => <option key={i.id} value={i.id}>{i.nome}</option>)}</select>
-            <div className="flex flex-wrap items-center gap-3">
+              <option value="">{x.id === "volume" ? "Nenhuma (não imprime)" : "Nenhuma (folha A4 pelo coletor)"}</option>{opcoes.map((i: Row) => <option key={i.id} value={i.id}>{i.nome}{i.tipo === "A4" ? " (folha A4)" : ""}</option>)}</select>
+            {folhaA4 ? <span className="text-[12.5px] text-muted">Saem as meias folhas A4 (duas por página), as mesmas do coletor, direto na impressora.</span> : <div className="flex flex-wrap items-center gap-3">
               <select className={inputCls + " !w-auto min-w-[260px]"} disabled={!admin || !ls.length} value={v.layout || ls[0]?.id || ""} onChange={(e) => muda({ layout: e.target.value })}>
                 {!ls.length && <option value="">Nenhum layout na pasta</option>}
                 {ls.map((l) => <option key={l.id} value={l.id}>Empresa {l.pasta} · {l.nome} · {l.largura} × {l.altura} mm</option>)}</select>
               {x.id === "volume" && <label className="flex items-center gap-2"><input type="checkbox" disabled={!admin} checked={v.auto} onChange={(e) => muda({ auto: e.target.checked })} />Imprimir sozinho ao concluir os volumes</label>}
-            </div>
+            </div>}
           </div>;
         })}</div>
         {admin && <div className="mt-2"><Button size="sm" disabled={!mudouFn} loading={oc === "fn"} onClick={salvarFuncoes}>Salvar</Button></div>}
@@ -187,7 +189,7 @@ function Editor({ inicial, servico, fechar, salvo }: { inicial: Form; servico: s
           {/* Elgin L42 Pro e Argox falam EPL/PPLB: a etiqueta vai pronta, sem driver (testado na Elgin em 02/12/2026) */}
           {opcao(f.tipo === "EPL", "Etiqueta EPL / PPLB", "Elgin L42 Pro, Argox: vai direto, sem driver", () => m({ tipo: "EPL" }))}
           {f.onde === "PC" && opcao(f.tipo === "DRIVER", "Etiqueta pelo driver", "Outra marca: o Windows do servidor desenha (mais lento)", () => m({ tipo: "DRIVER" }))}
-          {opcao(f.tipo === "A4", "Folha A4", "laser ou jato de tinta (ainda não imprime nada)", () => m({ tipo: "A4" }))}</div></div>
+          {opcao(f.tipo === "A4", "Folha A4", "laser com IP, para as meias folhas dos paletes (precisa aceitar PDF direto)", () => m({ tipo: "A4" }))}</div></div>
         {f.tipo !== "A4" && <div className="grid grid-cols-[1fr_auto] gap-3">
           {f.tipo !== "DRIVER" ? <Field label="Resolução"><select className={inputCls} value={f.dpi} onChange={(e) => m({ dpi: e.target.value })}><option value="203">203 dpi (ZD220 e Elgin L42 Pro)</option><option value="300">300 dpi</option><option value="600">600 dpi</option></select></Field>
             : <p className="self-end text-[12.5px] text-muted">O servidor precisa do driver desta impressora: no servidor, abra \\{f.pc.trim().toUpperCase() || "PC"} e dê dois cliques nela.</p>}

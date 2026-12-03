@@ -14,7 +14,7 @@ import { execFile, spawn } from "node:child_process";
 import { db } from "./db";
 import { Erro, agora, evento, type Usuario } from "./comum";
 import { comConexao, consultar, num, txt } from "./fb";
-import { desenhar, epl, layoutPorId, layoutTeste, layouts, png1bit, zpl, type Bitmap, type Funcao, type Layout } from "./etiquetas";
+import { desenhar, pclA4, epl, layoutPorId, layoutTeste, layouts, png1bit, zpl, type Bitmap, type Funcao, type Layout } from "./etiquetas";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Tipo = "ZPL" | "EPL" | "DRIVER" | "A4";
@@ -33,8 +33,8 @@ function lerImp(id: number) {
 // ---------- o que sai em cada uma: função → impressora + layout ----------
 export const FUNCOES: Record<string, { nome: string; layout: Funcao; dica: string }> = {
   volume: { nome: "Adesivo de volume", layout: "volume", dica: "um por volume, no fim da conferência e em Etiquetas › Volume" },
-  producao: { nome: "Etiqueta de palete da produção", layout: "palete", dica: "Produção › apontamento › paletes. Sem impressora, sai a folha A4 pelo coletor" },
-  recebimento: { nome: "Etiqueta de palete do recebimento", layout: "palete", dica: "Etiquetas › Recebimento. Sem impressora, sai a folha A4 pelo coletor" },
+  producao: { nome: "Etiqueta de palete da produção", layout: "palete", dica: "Produção › apontamento › paletes. Numa impressora de folha A4, saem as meias folhas nela; sem impressora, pelo coletor" },
+  recebimento: { nome: "Etiqueta de palete do recebimento", layout: "palete", dica: "Etiquetas › Recebimento. Numa impressora de folha A4, saem as meias folhas nela; sem impressora, pelo coletor" },
 };
 type CfgFuncao = { impressora: number | null; layout: string | null; auto: boolean };
 const opc = (k: string) => { try { return JSON.parse((db().prepare("SELECT valor FROM opcoes WHERE chave = ?").get(k) as Row | undefined)?.valor || "null"); } catch { return null; } };
@@ -56,7 +56,8 @@ export function salvarFuncoes(b: Row, u: Usuario) {
   for (const k of Object.keys(FUNCOES)) {
     const x = (b.funcoes || {})[k]; if (!x) continue;
     const imp = Number(x.impressora) || null, lay = x.layout ? String(x.layout) : null;
-    if (imp && !ETIQUETA(lerImp(imp).tipo)) throw new Erro(`${FUNCOES[k].nome}: escolha uma impressora de etiqueta.`);
+    // a folha A4 só serve para os paletes (as meias folhas); o adesivo de volume precisa de etiqueta
+    if (imp && !ETIQUETA(lerImp(imp).tipo) && FUNCOES[k].layout !== "palete") throw new Erro(`${FUNCOES[k].nome}: escolha uma impressora de etiqueta.`);
     if (lay && !ls.some((l) => l.id === lay && l.funcao === FUNCOES[k].layout)) throw new Erro(`${FUNCOES[k].nome}: o layout ${lay} não existe na pasta.`);
     atual[k] = { impressora: imp, layout: lay, auto: x.auto !== false };
   }
@@ -79,7 +80,7 @@ export function lista() {
   const imps = db().prepare("SELECT * FROM impressoras ORDER BY nome").all() as Impressora[], fs_ = funcoes();
   return {
     impressoras: imps.map((i) => ({ ...i, caminho: caminho(i) })),
-    funcoes: Object.entries(FUNCOES).map(([k, f]) => ({ id: k, ...f, ...fs_[k] })),
+    funcoes: Object.entries(FUNCOES).map(([k, f]) => ({ id: k, ...f, ...fs_[k], funcao: f.layout })), // funcao: volume | palete (layout é o escolhido)
     layouts: layouts().map(({ id, pasta, funcao, nome, largura, altura }) => ({ id, pasta, funcao, nome, largura, altura })),
     pastaLayouts: path.join(process.cwd(), "layouts"),
     recentes: db().prepare("SELECT em, nome, oque, n, ok, msg, usuario FROM impressoes ORDER BY id DESC LIMIT 8").all(),
@@ -219,7 +220,8 @@ function powershell(dados: Row, script = PS, ms = 40000, demorou = "O Windows do
   });
 }
 
-const SENHA = new Set([5, 86, 1326, 1327, 1330, 1331, 1907, 1909]), FORA = new Set([51, 53, 64, 67, 1231, 1722, 2250]);
+// 1272: o computador só libera como convidado sem senha, e o Windows do servidor bloqueia isso (política de segurança)
+const SENHA = new Set([5, 86, 1272, 1326, 1327, 1330, 1331, 1907, 1909]), FORA = new Set([51, 53, 64, 67, 1231, 1722, 2250]);
 export async function procurar(pcBruto: unknown): Promise<{ filas?: { nome: string; obs: string }[]; erro?: string; precisaSenha?: boolean; servico: string }> {
   const pc = String(pcBruto || "").trim().replace(/^\\+/, "").toUpperCase();
   if (!NOME_PC.test(pc)) throw new Erro("Informe só o nome do computador, ex.: EXPEDICAO-PC.");
@@ -314,21 +316,84 @@ async function porDriver(i: Config, bs: Bitmap[], l: Layout, nome: string) {
 }
 
 // manda as etiquetas já desenhadas, na língua da impressora
+// Entrega crua (RAW) na fila do Windows: OpenPrinter("\\PC\fila") + WritePrinter, o mesmo que um programa faz, sem driver desenhar nada.
+// É o caminho que funciona no Windows atual: o "copy /b" para um compartilhamento de impressora costuma voltar "Acesso negado" mesmo com a
+// pasta abrindo sem senha. O programinha (servico\jc-cru.exe) é compilado uma vez pelo próprio Windows e depois só é chamado (~0,1 s).
+const CRU_CS = String.raw`using System; using System.IO; using System.Runtime.InteropServices;
+public static class JcCru {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public class DI { public string nome; public string arq; public string tipo; }
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool OpenPrinter(string n, out IntPtr h, IntPtr d);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool ClosePrinter(IntPtr h);
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern int StartDocPrinter(IntPtr h, int nivel, [In] DI d);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool EndDocPrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool StartPagePrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool EndPagePrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool WritePrinter(IntPtr h, byte[] b, int n, out int escritos);
+  static int Erro() { int c = Marshal.GetLastWin32Error(); Console.WriteLine(c + " " + new System.ComponentModel.Win32Exception(c).Message); return 1; }
+  public static int Main(string[] a) {
+    try {
+      byte[] d = File.ReadAllBytes(a[1]); IntPtr h;
+      if (!OpenPrinter(a[0], out h, IntPtr.Zero)) return Erro();
+      try {
+        if (StartDocPrinter(h, 1, new DI { nome = a.Length > 2 ? a[2] : "Lieto", tipo = "RAW" }) == 0) return Erro();
+        StartPagePrinter(h); int n; bool ok = WritePrinter(h, d, d.Length, out n); EndPagePrinter(h); EndDocPrinter(h);
+        if (!ok) return Erro();
+        Console.WriteLine("0"); return 0;
+      } finally { ClosePrinter(h); }
+    } catch (Exception e) { Console.WriteLine("-1 " + e.Message); return 1; }
+  }
+}`;
+const PS_COMPILAR = String.raw`$ErrorActionPreference = 'Stop'
+$ms = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($ms)
+$d = [Text.Encoding]::UTF8.GetString($ms.ToArray()) | ConvertFrom-Json
+$r = @{ codigo = 0 }
+try { Add-Type -TypeDefinition $d.fonte -OutputAssembly $d.exe -OutputType ConsoleApplication } catch { $r.codigo = 1; $r.mensagem = $_.Exception.Message }
+$r | ConvertTo-Json -Compress
+`;
+const g2 = globalThis as unknown as { __cruExe?: Promise<string> };
+function programaCru(): Promise<string> {
+  const exe = path.join(process.cwd(), "servico", "jc-cru.exe"), ver = path.join(process.cwd(), "servico", "jc-cru.versao");
+  const marca = String(CRU_CS.length);
+  if (fs.existsSync(exe) && fs.existsSync(ver) && fs.readFileSync(ver, "utf8") === marca) return Promise.resolve(exe);
+  return (g2.__cruExe ??= (async () => {
+    fs.mkdirSync(path.dirname(exe), { recursive: true });
+    const r = await powershell({ fonte: CRU_CS, exe }, PS_COMPILAR, 60000, "O Windows do servidor demorou para preparar o envio das etiquetas.");
+    if (r.codigo || !fs.existsSync(exe)) throw new Erro(`Não consegui preparar o envio das etiquetas no servidor: ${r.mensagem || "sem resposta"}`);
+    fs.writeFileSync(ver, marca);
+    return exe;
+  })().finally(() => { g2.__cruExe = undefined; }));
+}
+const cru = (exe: string, fila: string, arq: string, nome: string) => new Promise<{ codigo: number; msg: string }>((ok) =>
+  execFile(exe, [fila, arq, nome.slice(0, 60)], { windowsHide: true, timeout: 60000 }, (e, out) => {
+    const t = String(out || "").trim(), m = /^(-?\d+)\s*(.*)$/.exec(t);
+    ok(m ? { codigo: Number(m[1]), msg: m[2] } : { codigo: -1, msg: t || (e as Error | null)?.message || "sem resposta" });
+  }));
+
+// manda as etiquetas já desenhadas, na língua da impressora
 async function enviar(i: Config, bs: Bitmap[], l: Layout, nome = "Lieto") {
   if (i.tipo === "DRIVER") return porDriver(i, bs, l, nome);
-  const buf = i.tipo === "EPL" ? epl(bs) : zpl(bs);
+  return entregar(i, i.tipo === "EPL" ? epl(bs) : zpl(bs), nome);
+}
+// entrega os bytes prontos: direto no IP ou crus na fila do Windows do PC
+async function entregar(i: Config, buf: Buffer, nome: string) {
   if (i.onde === "REDE") return enviarRede(i.ip, i.porta, buf);
   if (!(await alcanca(i.pc, 445, 4000))) throw new Erro(`${i.pc} não respondeu. O computador da impressora está ligado e na rede?`);
   const arq = path.join(os.tmpdir(), `jc-impressao-${process.pid}-${Date.now()}.prn`);
   fs.writeFileSync(arq, buf);
-  try { await copiar(arq, caminho(i)); }
-  catch (e) {
+  try {
+    let r = { codigo: -1, msg: "" };
+    try { r = await cru(await programaCru(), caminho(i), arq, nome); } catch (e) { r = { codigo: -1, msg: (e as Error).message }; }
+    if (r.codigo === 0) return;
+    // não foi pela fila: tenta o jeito antigo (cópia para o compartilhamento) antes de desistir
+    try { await copiar(arq, caminho(i)); return; } catch { /* fica a resposta da fila, que é a mais útil */ }
     let motivo = "";
     try {
-      const r = await procurar(i.pc);
-      motivo = r.erro ? r.erro : !r.filas!.some((f) => f.nome.toLowerCase() === i.fila.toLowerCase()) ? `Não há impressora "${i.fila}" compartilhada em ${i.pc}. Clique em Procurar de novo.` : "";
+      const p = await procurar(i.pc);
+      motivo = p.erro ? p.erro : !p.filas!.some((f) => f.nome.toLowerCase() === i.fila.toLowerCase()) ? `Não há impressora "${i.fila}" compartilhada em ${i.pc}. Clique em Procurar de novo.` : "";
     } catch { /* fica a mensagem do Windows */ }
-    throw new Erro(motivo || `O Windows não entregou em ${caminho(i)}: ${(e as Error).message}`);
+    if (!motivo && r.codigo === 1272) motivo = `${i.pc} só libera a impressora como convidado sem senha, e o Windows do servidor bloqueia isso. Crie um usuário com senha em ${i.pc} e informe em Editar › Procurar.`;
+    if (!motivo && r.codigo === 5) motivo = `${i.pc} recusou o usuário do servidor (${servico()}) na fila ${i.fila}. Em Editar › Procurar, informe um usuário e senha daquele computador; ou, nele, dê permissão de "Imprimir" para Todos na impressora (Propriedades › Segurança).`;
+    throw new Erro(motivo || `O Windows não entregou em ${caminho(i)}: ${r.msg}`);
   } finally { fs.rmSync(arq, { force: true }); }
 }
 function registrar(i: Impressora | null, nome: string, oque: string, n: number, erro: string | null, u: Usuario | null) {
@@ -389,7 +454,7 @@ export async function teste(b: Row, u: Usuario) {
     return { ok: true, msg: `Teste enviado às ${agora().slice(11, 16)}, em ${((Date.now() - a) / 1000).toFixed(1)} s. Saiu uma etiqueta com a moldura inteira nas quatro bordas?` };
   } catch (e) {
     if (reg) registrar(reg, i.nome, "Teste", 0, (e as Error).message, u);
-    return { ok: false, erro: (e as Error).message, precisaSenha: /recusou o usuário/.test((e as Error).message) };
+    return { ok: false, erro: (e as Error).message, precisaSenha: /recusou o usuário|convidado sem senha/.test((e as Error).message) };
   }
 }
 
@@ -428,7 +493,38 @@ export async function aoConferir<T extends Row>(r: T, u: Usuario): Promise<T & {
 }
 
 // Etiquetas de palete (produção e recebimento) na impressora de etiqueta. O coletor já fez a conta dos paletes e manda uma por palete.
-export const configEtiquetas = () => ({ producao: nomeDaFuncao("producao"), recebimento: nomeDaFuncao("recebimento") });
+// a4: a impressora da função é de folha (as meias folhas vão em PDF), não de etiqueta
+export function configEtiquetas() {
+  const fs_ = funcoes(), a4 = (k: string) => !!fs_[k]?.impressora && (db().prepare("SELECT tipo FROM impressoras WHERE id = ?").get(fs_[k].impressora) as Row | undefined)?.tipo === "A4";
+  return { producao: nomeDaFuncao("producao"), recebimento: nomeDaFuncao("recebimento"), a4: { producao: a4("producao"), recebimento: a4("recebimento") } };
+}
+
+// Meias folhas A4 dos paletes na impressora de folha. O coletor manda a página montada (folhas-paletes.tsx); o Edge a desenha e ela vai
+// crua para a impressora em PCL (imagem 300 dpi, ver pclA4). Sem driver no meio.
+export async function imprimirFolhasA4(b: Row, u: Usuario) {
+  const k = b.funcao === "recebimento" ? "recebimento" : b.funcao === "producao" ? "producao" : "";
+  if (!k) throw new Erro("Função de impressão inválida.");
+  const id = funcoes()[k].impressora;
+  if (!id) throw new Erro(`Nenhuma impressora escolhida para "${FUNCOES[k].nome}". Escolha em Sistema › Impressoras.`);
+  const i = lerImp(id);
+  if (i.tipo !== "A4") throw new Erro(`${i.nome} é impressora de etiqueta, não de folha.`);
+  const html = String(b.html || ""), n = Math.max(1, Math.trunc(Number(b.folhas)) || 1);
+  if (!html || html.length > 8_000_000) throw new Erro("Página das folhas inválida.");
+  const oque = `${FUNCOES[k].nome}: ${String(b.titulo || "").slice(0, 120)} (${n} ${n === 1 ? "folha" : "folhas"})`, t0 = Date.now();
+  try {
+    // a página vem do coletor: sem script (o Edge do servidor só desenha) e sem rede (--host-resolver-rules em pclA4)
+    const paginas = Math.ceil(n / 2), pcl = await pclA4(html.replace(/<script[\s\S]*?<\/script\s*>/gi, "").replace(/<(?:script|iframe|object|embed)\b[^>]*>/gi, ""), paginas), t1 = Date.now();
+    const pjl = (x: string) => Buffer.from(x, "latin1"), uel = "\x1b%-12345X";
+    await entregar(i, Buffer.concat([pjl(`${uel}@PJL\r\n@PJL JOB NAME="Lieto"\r\n@PJL ENTER LANGUAGE=PCL\r\n`), pcl, pjl(`${uel}@PJL\r\n@PJL EOJ\r\n${uel}`)]), oque);
+    console.log(`[IMPRESSAO] ${oque} → ${i.nome} (A4) · ${paginas} pág. desenhadas em ${t1 - t0} ms (${Math.round(pcl.length / 1024)} KB) · envio ${Date.now() - t1} ms`);
+    registrar(i, i.nome, oque, n, null, u);
+    return { ok: true as const, n, impressora: i.nome, segundos: Math.round((Date.now() - t0) / 100) / 10 };
+  } catch (e) {
+    console.log(`[IMPRESSAO] ${oque} → ${i.nome} (A4) · FALHOU em ${Date.now() - t0} ms: ${(e as Error).message}`);
+    registrar(i, i.nome, oque, n, (e as Error).message, u);
+    return { ok: false as const, n, impressora: i.nome, erro: (e as Error).message };
+  }
+}
 export async function imprimirPaletes(b: Row, u: Usuario) {
   const k = b.funcao === "recebimento" ? "recebimento" : b.funcao === "producao" ? "producao" : "";
   if (!k) throw new Erro("Função de impressão inválida.");
