@@ -6,7 +6,7 @@
 // Por ROMANEIO: soma por produto só os pedidos ainda não conferidos (os já conferidos, ou em conferência, ficam de fora). Batendo,
 // grava uma conferência POR PEDIDO, que é como o Lieto tem todas. A lista de pedidos é congelada na abertura.
 // A contagem em andamento fica no SQLite; no fim grava tudo no Lieto numa transação. Não mexe em estoque nem na situação do pedido
-// (só preenche PEDIDOS1.DATSEP se estiver vazio, como o Lieto faz).
+// (só preenche PEDIDOS1.DATSEP e, conferido, DATCON/DATADI se estiverem vazios).
 import { db } from "./db";
 import * as erp from "./erp";
 import { adicionais, cods, fatores } from "./cadastro";
@@ -367,8 +367,8 @@ async function finalizar(id: number, u: Usuario, como: "CONFERIDA" | "ENCERRADA"
         }
         const o = obsErp([c.obs, c.obs_fim].filter(Boolean).join(" | "), 500);
         if (o && !(await obsInterna(t, x.pedido, `CONFERENCIA ${num1}: ${o}`))) soAqui.push(x.pedido);
-        // PCP do Lieto: separado (se vazio) e, conferido, DATCON/FUNCON (se vazios) e os volumes
-        if (ok) await executar(t, "update pedidos1 set datsep = coalesce(datsep, ?), funcon = case when datcon is null then ? else funcon end, datcon = coalesce(datcon, ?), qntvol = ? where numdoc = ?", [hoje(), u.codfun, hoje(), vols![x.pedido], x.pedido]);
+        // PCP do Lieto: separado (se vazio) e, conferido, DATCON/FUNCON e DATADI (se vazios) e os volumes
+        if (ok) await executar(t, "update pedidos1 set datsep = coalesce(datsep, ?), funcon = case when datcon is null then ? else funcon end, datcon = coalesce(datcon, ?), datadi = coalesce(datadi, ?), qntvol = ? where numdoc = ?", [hoje(), u.codfun, hoje(), hoje(), vols![x.pedido], x.pedido]);
         else await executar(t, "update pedidos1 set datsep = ? where numdoc = ? and datsep is null", [hoje(), x.pedido]);
       }
       return ids;

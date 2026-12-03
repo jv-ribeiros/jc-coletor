@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { Erro } from "./comum";
 import { lerPng } from "./png";
 
@@ -31,7 +32,14 @@ export const CAMPOS: Record<Funcao, string[]> = {
 const PASTA = () => path.join(process.cwd(), "layouts"), PADRAO = () => path.join(process.cwd(), "layouts-padrao");
 const g = globalThis as unknown as { __etqCopiou?: boolean; __etqFila?: Promise<unknown> };
 
-// copia os layouts que vêm com o sistema e ainda não existem na pasta (nunca sobrescreve)
+// Layouts padrão que já saíram e foram trocados por um novo (sha256 do texto com as quebras de linha em LF). Se o arquivo da pasta
+// ainda é um destes (ninguém mexeu), a atualização põe o novo no lugar; mexido, fica como está.
+const ANTIGOS = new Set([
+  "9648c09d71fc9377e60c0e2630b1a6af8bda9a18fe89f9e11990e17a42d8f563", // 142/volume-completo até a 1.2.23 (sem a logo)
+]);
+const impressao = (arq: string) => createHash("sha256").update(fs.readFileSync(arq, "utf8").replace(/\r\n?/g, "\n")).digest("hex");
+
+// copia os layouts que vêm com o sistema e ainda não existem na pasta (nunca sobrescreve um mexido)
 function garantir() {
   if (g.__etqCopiou) return;
   g.__etqCopiou = true;
@@ -40,7 +48,8 @@ function garantir() {
     fs.mkdirSync(para, { recursive: true });
     for (const x of fs.readdirSync(de, { withFileTypes: true })) {
       const a = path.join(de, x.name), b = path.join(para, x.name);
-      if (x.isDirectory()) copiar(a, b); else if (!fs.existsSync(b)) fs.copyFileSync(a, b);
+      if (x.isDirectory()) copiar(a, b);
+      else if (!fs.existsSync(b) || (/\.html?$/i.test(x.name) && ANTIGOS.has(impressao(b)) && impressao(a) !== impressao(b))) fs.copyFileSync(a, b);
     }
   };
   try { copiar(PADRAO(), PASTA()); } catch (e) { console.error("[ETIQUETAS] não copiou os layouts padrão:", (e as Error).message); }
