@@ -1,6 +1,8 @@
 node_modules/
 .next/
 .next-teste/
+.next-teste2/
+.next-pacote/
 data/
 data-teste/
 next-env.d.ts

@@ -15,6 +15,11 @@ export async function register() {
   const xml = await import("@/lib/server/xml");
   const imp = await import("@/lib/server/xmlimport");
   setInterval(() => { xml.varrer().catch((e) => console.error("[XML]", e)).then(() => imp.conferirNoLieto()).catch((e) => console.error("[XML]", e)).then(() => imp.processar()).catch((e) => console.error("[XML]", e)); }, 10_000).unref?.();
+  // integração de pedidos: reenvia faturamentos pendentes para o webhook dos parceiros
+  const integ = await import("@/lib/server/integracao");
+  setInterval(() => integ.enviarPendentes().catch((e) => console.error("[INTEGRACAO]", e)), 30_000).unref?.();
+  // lança no Lieto o que ficou pronto e traz o faturamento do Lieto de volta
+  setInterval(() => integ.sincronizar().catch((e) => console.error("[INTEGRACAO]", e)), 60_000).unref?.();
   // reconfere a cada 10 minutos (alguém pode atualizar o Lieto com o sistema no ar)
   setInterval(() => ddl.verificar().catch(() => {}), 10 * 60_000).unref?.();
 }

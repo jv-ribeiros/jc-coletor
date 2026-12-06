@@ -7,7 +7,7 @@ type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
 export const ROTINAS = [
   { id: "producao", nome: "Produção" }, { id: "transformacao", nome: "Transformação" }, { id: "kit", nome: "Kit" },
   { id: "transferencia", nome: "Transferência" }, { id: "retorno", nome: "Retorno" }, { id: "perda", nome: "Perdas" },
-  { id: "inventario_avulso", nome: "Inventário avulso" },
+  { id: "inventario_avulso", nome: "Inventário avulso" }, { id: "pedidos_api", nome: "Pedidos da API" },
 ];
 const ler = (): Record<string, number> => {
   const v = (db().prepare("SELECT valor FROM opcoes WHERE chave = 'empresas.rotinas'").get() as Row | undefined)?.valor;

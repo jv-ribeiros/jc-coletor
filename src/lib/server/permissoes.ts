@@ -13,6 +13,7 @@ export const ROTINAS: { id: string; nome: string; dica?: string }[] = [
   { id: "cadastro", nome: "Cadastro no coletor" }, { id: "receita", nome: "Cadastro: receita" }, { id: "retorno", nome: "Retorno de mercadorias" },
   { id: "conferencia", nome: "Conferência de expedição" }, { id: "conferencia_ver", nome: "Conferência: ver quantidade e local", dica: "Desligada: confere cega e reconfere o que divergir." }, { id: "conferencia_gestao", nome: "Conferência: ver divergência, encerrar e cancelar" },
   { id: "recebimento", nome: "Recebimento: conferir" }, { id: "recebimento_ver", nome: "Recebimento: ver quantidade do pedido", dica: "Desligada: confere cega e reconta o que divergir." }, { id: "recebimento_gestao", nome: "Recebimento: vincular nota, encerrar e cancelar" }, { id: "xml", nome: "Importação de XML" }, { id: "auditoria", nome: "Auditoria: consultar" },
+  { id: "pedidos_api", nome: "Pedidos da API: ver, faturar e cancelar" },
 ];
 const IDS = new Set(ROTINAS.map((r) => r.id));
 
@@ -58,6 +59,7 @@ function exigidas(metodo: string, padrao: string, args: string[]): string[][] {
   if (raiz === "conferencia") return [["conferencia", "conferencia_gestao"]];
   if (raiz === "recebimento") return [["recebimento", "recebimento_gestao"]];
   if (raiz === "xml") return [["xml"]];
+  if (padrao.startsWith("integracao/") && !padrao.startsWith("integracao/chaves")) return [["pedidos_api"]]; // chaves: só admin
   return [["admin"]]; // rota não mapeada: só administrador
 }
 

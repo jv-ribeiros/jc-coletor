@@ -27,6 +27,8 @@ export const ROTINAS: Rotina[] = [
   { id: "transformacao", nome: "Transformação (CX ↔ UN)", tabelas: [...SALDO, "PRODUCOES", "CONJUNTOS"], generators: ["GEN_MESTOQUE"] },
   { id: "xml", nome: "Importação de XML", tabelas: [...SALDO, "CLIENTES", "CIDADES", "TIPOSCLIENTES", "VENDEDORES", "CONDICOES", "CORRENTISTAS", "OPERACOES", "NBM", "TRIBUTACAOCBS", "PEDIDOS3", "PEDIDOS4", "NOTAS3", "RECEBER", "RECEBIMENTOS", "FLUXO"],
     generators: ["GEN_PEDIDOS1", "GEN_PEDIDOS2", "GEN_PEDIDOS4", "GEN_NOTAS2", "GEN_RECEBER", "GEN_RECEBIMENTOS", "GEN_FLUXO"] },
+  { id: "pedidos_api", nome: "Pedidos da API (lança o pedido em aberto e lê o faturamento)", tabelas: ["PEDIDOS1", "PEDIDOS2", "PEDIDOS3", "PEDIDOS4", "PRODUTOS", "CLIENTES", "CONDICOES", "VENDEDORES", "NOTAS1", "NOTAS2"],
+    generators: ["GEN_PEDIDOS1", "GEN_PEDIDOS2", "GEN_PEDIDOS4"] },
   { id: "cadastro", nome: "Cadastro (coletor)", tabelas: ["PRODUTOS", "PRODUTOSSIMILARES", "JCLOG_PRODUTOS", "CONJUNTOS"] },
   { id: "retorno", nome: "Retorno de mercadorias", tabelas: ["MESTOQUE", "PRODUTOS", "PRODUTOSSIMILARES", "RETORNOS1", "RETORNOS2", "MOTORISTAS", "MOTIVOS", "CCUSTOS", "PEDIDOS1", "PEDIDOS2", "ROMANEIOS"], generators: ["GEN_MESTOQUE", "GEN_RETORNOS1"] },
   { id: "conferencia", nome: "Conferência de expedição", tabelas: ["CONFERENCIAS", "CONFERENCIAS1", "PEDIDOS1", "PEDIDOS2", "PRODUTOS", "PRODUTOSSIMILARES", "CLIENTES"], generators: ["GEN_CONFERENCIAS"] },

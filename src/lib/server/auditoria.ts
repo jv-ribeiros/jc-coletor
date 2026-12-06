@@ -16,7 +16,7 @@ const pad = (n: number, t = 2) => String(n).padStart(t, "0");
 const agoraMs = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`; };
 
 // Senhas e tokens nunca entram; textos enormes (XML, CSV) entram só com o tamanho.
-const SEGREDO = /senha|password|token|secret/i;
+const SEGREDO = /senha|password|token|secret|apikey/i;
 export function limpo(v: unknown, max = 20_000): string {
   const s = JSON.stringify(v ?? null, (k, x) => (k && SEGREDO.test(k) ? "***" : typeof x === "function" ? "[texto longo]" : typeof x === "string" && x.length > 2000 ? `[${x.length} caracteres] ${x.slice(0, 200)}` : x)) ?? "null";
   return s.length > max ? `${s.slice(0, max)}… [${s.length} caracteres]` : s;

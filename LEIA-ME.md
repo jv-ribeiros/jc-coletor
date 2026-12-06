@@ -14,6 +14,7 @@ Next.js + SQLite local (`data/operacoes.db`), gravando direto no banco do Lieto.
 | Conferência | pronto | `CONFERENCIAS1`, `CONFERENCIAS`, `PEDIDOS1.DATSEP` |
 | Kit | pronto | `MESTOQUE`: entra o kit, saem os itens informados |
 | Importação de XML (Shopee / ML) | pronto para teste | `CLIENTES`, `PEDIDOS1-4`, `NOTAS1-3`, `RECEBER` |
+| Pedidos por API (parceiros) | básico | PEDIDOS1/2/3/4 (lança em aberto, sozinho, quando tudo vinculado); lê DATFAT/NOTAS para devolver o faturamento. Ver [docs/API-PEDIDOS.md](docs/API-PEDIDOS.md) |
 
 ## Rodar
 1. Node.js 22.13+ (usa `node:sqlite`).

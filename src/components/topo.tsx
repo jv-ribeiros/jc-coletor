@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { ArrowRightLeft, Boxes, ClipboardCheck, FileCode2, History, KeyRound, Undo2, PackageOpen, PackageCheck, Factory, LayoutGrid, LogOut, ScanBarcode, ShieldAlert, ShieldCheck, Shuffle, Warehouse } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRightLeft, Boxes, ChevronDown, Menu, ClipboardCheck, FileCode2, History, KeyRound, Plug, Undo2, PackageOpen, PackageCheck, Factory, LayoutGrid, LogOut, ScanBarcode, ShieldAlert, ShieldCheck, Shuffle, Warehouse } from "lucide-react";
 import { sair, useEmpresa } from "@/components/acesso";
 import { cx } from "@/components/ui";
 import { api, ls, sessao, type Row } from "@/lib/client";
@@ -48,7 +48,7 @@ export function useConformidade() {
   return s;
 }
 
-const PERM: Record<string, string[]> = { "/inventario": ["inventario", "inventario_gestao", "inventario_lancar"], "/producao": ["producao", "producao_gestao"], "/movimentos": ["transferencia", "transformacao", "kit", "retorno", "perda"], "/xml": ["xml"], "/permissoes": ["admin"], "/conferencia": ["conferencia_gestao"], "/recebimento": ["recebimento_gestao"], "/auditoria": ["auditoria"] };
+const PERM: Record<string, string[]> = { "/inventario": ["inventario", "inventario_gestao", "inventario_lancar"], "/producao": ["producao", "producao_gestao"], "/movimentos": ["transferencia", "transformacao", "kit", "retorno", "perda"], "/xml": ["xml"], "/permissoes": ["admin"], "/conferencia": ["conferencia_gestao"], "/recebimento": ["recebimento_gestao"], "/auditoria": ["auditoria"], "/integracao": ["pedidos_api"] };
 const MODULOS = [
   { href: "/", n: "Painel", icone: LayoutGrid, ativo: (r: string) => r === "/" },
   { href: "/inventario", n: "Inventário", icone: Warehouse, ativo: (r: string) => r.startsWith("/inventario") },
@@ -57,6 +57,7 @@ const MODULOS = [
   { href: "/conferencia", n: "Conferência", icone: ClipboardCheck, ativo: (r: string) => r.startsWith("/conferencia") },
   { href: "/recebimento", n: "Recebimento", icone: PackageCheck, ativo: (r: string) => r.startsWith("/recebimento") },
   { href: "/xml", n: "XML", icone: FileCode2, ativo: (r: string) => r.startsWith("/xml") },
+  { href: "/integracao", n: "Pedidos API", icone: Plug, ativo: (r: string) => r.startsWith("/integracao") },
   { href: "/auditoria", n: "Auditoria", icone: History, ativo: (r: string) => r.startsWith("/auditoria") },
   { href: "/permissoes", n: "Liberações", icone: KeyRound, ativo: (r: string) => r.startsWith("/permissoes") },
   { href: "/sistema", n: "Sistema", icone: ShieldCheck, ativo: (r: string) => r.startsWith("/sistema") },
@@ -66,7 +67,6 @@ export function Topo({ children }: { children?: React.ReactNode }) {
   const [nome] = useResponsavel(), rota = usePathname(), conf = useConformidade(), pode = usePode(), empresa = useEmpresa();
   const bloqueadas = (conf?.rotinas || []).filter((r: Row) => !r.ok);
   const alerta = conf && (conf.erro || !conf.homologado || bloqueadas.length > 0);
-  const link = (ativo: boolean) => cx("inline-flex h-9 items-center gap-2 rounded-lg px-3 text-[13px] font-medium transition", ativo ? "bg-slate-100 text-ink" : "text-muted hover:text-ink");
   return (
     <header className="no-print sticky top-0 z-30 border-b border-line bg-white/85 backdrop-blur">
       {alerta && (
@@ -86,9 +86,7 @@ export function Topo({ children }: { children?: React.ReactNode }) {
             <span className="block whitespace-nowrap text-[11px] text-muted">{empresa ? `Lieto · ${empresa}` : "Lieto"}</span>
           </span>
         </Link>
-        <nav className="ml-2 hidden shrink-0 items-center gap-0.5 md:flex">
-          {MODULOS.filter((m) => pode(PERM[m.href])).map((m) => <Link key={m.href} href={m.href} title={m.n} className={link(m.ativo(rota)) + " !px-2 xl:!px-2.5"}><m.icone className="size-4 shrink-0" /><span className={m.ativo(rota) ? "" : "hidden min-[1700px]:inline"}>{m.n}</span></Link>)}
-        </nav>
+        <MenuModulos rota={rota} modulos={MODULOS.filter((m) => pode(PERM[m.href]))} />
         <div className="min-w-0 flex-1">{children}</div>
         <Link href="/coletor" className="inline-flex h-9 items-center gap-2 rounded-lg bg-ink px-3 text-[13px] font-medium text-white hover:bg-black">
           <ScanBarcode className="size-4" /><span className="hidden sm:inline">Coletor</span>
@@ -99,9 +97,38 @@ export function Topo({ children }: { children?: React.ReactNode }) {
           <button onClick={sair} title="Sair" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-slate-100 hover:text-ink"><LogOut className="size-4" /></button>
         </div>
       </div>
-      <nav className="flex gap-1 overflow-x-auto border-t border-line px-3 py-1.5 md:hidden">
-        {MODULOS.filter((m) => pode(PERM[m.href])).map((m) => <Link key={m.href} href={m.href} className={link(m.ativo(rota))}><m.icone className="size-4" />{m.n}</Link>)}
-      </nav>
     </header>
+  );
+}
+
+// Menu suspenso com os módulos liberados: o botão mostra onde você está; fecha ao escolher, clicar fora ou Esc.
+function MenuModulos({ rota, modulos }: { rota: string; modulos: typeof MODULOS }) {
+  const [aberto, setAberto] = useState(false), ref = useRef<HTMLDivElement>(null), atual = modulos.find((m) => m.ativo(rota)) || MODULOS.find((m) => m.ativo(rota));
+  useEffect(() => setAberto(false), [rota]);
+  useEffect(() => {
+    if (!aberto) return;
+    const fora = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setAberto(false); };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setAberto(false);
+    document.addEventListener("mousedown", fora); window.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", fora); window.removeEventListener("keydown", esc); };
+  }, [aberto]);
+  const Icone = atual?.icone || Menu;
+  return (
+    <div ref={ref} className="relative ml-1 shrink-0">
+      <button onClick={() => setAberto(!aberto)} aria-expanded={aberto} aria-haspopup="menu"
+        className={cx("inline-flex h-9 items-center gap-2 rounded-lg border border-line px-3 text-[13px] font-medium transition hover:bg-slate-50", aberto && "bg-slate-50")}>
+        <Icone className="size-4 shrink-0" /><span className="max-w-[140px] truncate">{atual?.n || "Menu"}</span><ChevronDown className={cx("size-4 text-muted transition", aberto && "rotate-180")} />
+      </button>
+      {aberto && (
+        <div role="menu" className="anim-entra absolute left-0 top-11 z-40 w-60 overflow-hidden rounded-xl border border-line bg-white py-1.5 shadow-xl">
+          {modulos.map((m) => (
+            <Link key={m.href} role="menuitem" href={m.href} onClick={() => setAberto(false)}
+              className={cx("flex items-center gap-2.5 px-3.5 py-2 text-[13.5px] transition", m.ativo(rota) ? "bg-slate-100 font-semibold text-ink" : "text-slate-700 hover:bg-slate-50 hover:text-ink")}>
+              <m.icone className="size-4 shrink-0" />{m.n}
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

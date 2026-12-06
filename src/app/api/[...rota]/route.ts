@@ -21,6 +21,7 @@ import * as RC from "@/lib/server/receita";
 import * as RB from "@/lib/server/recebimento";
 import * as P from "@/lib/server/producao";
 import * as IM from "@/lib/server/impressao";
+import * as IN from "@/lib/server/integracao";
 import { Erro } from "@/lib/server/comum";
 
 export const dynamic = "force-dynamic";
@@ -294,6 +295,24 @@ const rotas: [string, string, Handler][] = [
   ["GET", "producao/:id", ({ p }) => ({ ...P.obter(Number(p[0])), historico: P.historico(Number(p[0])) })],
   ["POST", "producao/:id/lancar", ({ p, usuario }) => P.lancar(Number(p[0]), usuario!)],
   ["POST", "producao/:id/cancelar", ({ p, body, usuario }) => P.cancelar(Number(p[0]), body, usuario!)],
+
+  // ---------- integração de pedidos por API (a API externa fica em /api/v1, ver docs/API-PEDIDOS.md) ----------
+  ["GET", "integracao/pedidos", ({ q }) => IN.listar(q)],
+  ["GET", "integracao/pedidos/:id", ({ p }) => IN.obter(Number(p[0]))],
+  ["POST", "integracao/pedidos/:id/lancar", ({ p, usuario }) => IN.relancar(Number(p[0]), usuario!)],
+  ["POST", "integracao/pedidos/:id/cancelar", ({ p, body, usuario }) => IN.cancelar(Number(p[0]), body, usuario!)],
+  ["POST", "integracao/pedidos/:id/reenviar", ({ p, usuario }) => IN.reenviar(Number(p[0]), usuario!)],
+  ["GET", "integracao/produtos", () => M.produtos()],
+  ["GET", "integracao/condicoes", () => IN.condicoesLieto()],
+  ["GET", "integracao/vinculos", () => IN.vinculos()],
+  ["POST", "integracao/vinculos", ({ body, usuario }) => IN.vincular(body, usuario!)],
+  ["POST", "integracao/vinculos/remover", ({ body, usuario }) => IN.removerVinculo(body, usuario!)],
+  ["GET", "integracao/empresa", () => IN.empresaInfo()],
+  ["GET", "integracao/chaves/vendedores", ({ usuario }) => { exigirAdmin(usuario); return IN.vendedoresLieto(); }],
+  ["GET", "integracao/chaves", ({ usuario }) => { exigirAdmin(usuario); return IN.chaves(); }],
+  ["POST", "integracao/chaves", ({ body, usuario }) => { exigirAdmin(usuario); return IN.criarChave(body, usuario!); }],
+  ["POST", "integracao/chaves/:id/webhook", ({ p, body, usuario }) => { exigirAdmin(usuario); return IN.alterarWebhook(Number(p[0]), body, usuario!); }],
+  ["POST", "integracao/chaves/:id/revogar", ({ p, usuario }) => { exigirAdmin(usuario); return IN.revogarChave(Number(p[0]), usuario!); }],
 ];
 
 async function handle(req: Request, ctx: { params: Promise<{ rota: string[] }> }) {
