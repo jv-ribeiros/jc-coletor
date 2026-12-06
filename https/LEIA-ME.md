@@ -20,3 +20,16 @@ Desative no Firewall do Windows a regra `Operacoes Lieto 3090`.
 - A pasta `dados` guarda a chave da autoridade: quem a tiver pode se passar por sites nos coletores. Não copie nem envie.
 - Backup de `dados` só em local protegido. Sem ela, é preciso reinstalar o certificado em todos os coletores.
 - Cada empresa gera a sua própria autoridade.
+
+# API de pedidos para fora (parceiros)
+
+Abra `instalar-api.bat` e aceite a permissão de administrador. Ele pede:
+1. **Porta** (padrão 8090). É por ela que os parceiros chamam; nunca a 3090.
+2. **IPs públicos dos parceiros**, separados por vírgula. Vazio libera qualquer IP; restringir é bem mais seguro.
+
+Ele cria o serviço `LietoApi` (Caddy) e a regra `Lieto API` no firewall, e confere sozinho: `/api/v1` responde, todo o resto dá 404.
+Depois, no **roteador**, redirecione só essa porta para este servidor. O parceiro usa `http://SEU_IP_PUBLICO:PORTA/api/v1`.
+
+- Rodar de novo: troca a porta ou os IPs, ou **remove** (fecha a API para fora).
+- É HTTP: a chave viaja sem criptografia. Serve para teste; para produção, use HTTPS com domínio.
+- Independente do HTTPS dos coletores: um não mexe no outro.
