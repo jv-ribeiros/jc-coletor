@@ -45,8 +45,8 @@ public class JCColetor : ServiceBase
     void Rodar()
     {
         Log("Servico iniciado por " + Environment.UserDomainName + "\\" + Environment.UserName);
-        Acessos();
-        Unidades();
+        // o sistema abre na hora; as pastas de rede conectam em paralelo (uma rede fora do ar nao segura o sistema)
+        new Thread(delegate() { try { Acessos(); Unidades(); } catch (Exception e) { Log("Redes: " + e.Message); } }) { IsBackground = true }.Start();
         while (!parando)
         {
             try

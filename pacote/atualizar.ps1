@@ -26,6 +26,7 @@ try {
   try {
     if (Test-Path "$Destino\.next.anterior") { Remove-Item "$Destino\.next.anterior" -Recurse -Force }
     Rename-Item "$Destino\.next" '.next.anterior'; $trocou = $true
+    Copy-Item "$Destino\package.json" "$Destino\package.json.anterior" -Force
     & robocopy $origem $Destino /E /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Falha ao copiar (robocopy $LASTEXITCODE)." }
     if ($sv) {
@@ -35,7 +36,7 @@ try {
     Start-Sistema
     Write-Host 'Conferindo se abriu...'
     $ok = $false
-    for ($i = 0; $i -lt 30 -and -not $ok; $i++) { Start-Sleep 2; try { $ok = (Invoke-WebRequest 'http://127.0.0.1:3090/api/info' -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200 } catch { } }
+    for ($i = 0; $i -lt 90 -and -not $ok; $i++) { Start-Sleep 2; try { $ok = (Invoke-WebRequest 'http://127.0.0.1:3090/api/info' -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200 } catch { } }
     if (-not $ok) { throw 'O sistema nao respondeu na versao nova.' }
   } catch {
     $motivo = $_.Exception.Message
@@ -44,11 +45,12 @@ try {
       try { Stop-Sistema } catch { }
       if (Test-Path "$Destino\.next") { Remove-Item "$Destino\.next" -Recurse -Force }
       Rename-Item "$Destino\.next.anterior" '.next'
+      if (Test-Path "$Destino\package.json.anterior") { Move-Item "$Destino\package.json.anterior" "$Destino\package.json" -Force }
     }
     Start-Sistema
     throw $motivo
   }
-  Remove-Item "$Destino\.next.anterior" -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item "$Destino\.next.anterior", "$Destino\package.json.anterior" -Recurse -Force -ErrorAction SilentlyContinue
   Write-Host "Atualizado para $($novo.version)." -ForegroundColor Green
 } catch { Write-Host "ERRO: $($_.Exception.Message)" -ForegroundColor Red }
 Read-Host 'Enter para fechar' | Out-Null
