@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRight, ArrowRightLeft, Factory, FileCode2, ClipboardCheck, PackageOpen, ShieldAlert, Undo2, ShieldCheck, Shuffle, Warehouse } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, Factory, FileCode2, ClipboardCheck, Gauge, PackageOpen, ShieldAlert, Undo2, ShieldCheck, Shuffle, Warehouse } from "lucide-react";
 import { Topo, useConformidade, usePode } from "@/components/topo";
 import { Alertas } from "@/components/alertas";
 import { Card, cx } from "@/components/ui";
@@ -30,6 +30,7 @@ export default function Painel() {
     { href: "/movimentos", icone: ArrowRightLeft, nome: "Movimentos do coletor", texto: "Transferência, transformação, kit, retorno e perdas: acompanhar e tratar pendência.", rotina: "movimentos" },
     { href: "/conferencia", icone: ClipboardCheck, nome: "Conferência de expedição", texto: "Acompanhar, ver divergência e encerrar.", rotina: "conferencia" },
     { href: "/xml", icone: FileCode2, nome: "Importação de XML", texto: "Vendas Shopee e Mercado Livre: cliente, pedido, nota, fiscal e financeiro.", rotina: "xml" },
+    { href: "/produtividade", icone: Gauge, nome: "Produtividade", texto: "Quanto as tarefas esperam na fila, quanto levam e o dia de cada pessoa.", rotina: "produtividade" },
   ];
 
   return (

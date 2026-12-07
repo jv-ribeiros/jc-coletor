@@ -22,6 +22,8 @@ import * as RB from "@/lib/server/recebimento";
 import * as P from "@/lib/server/producao";
 import * as IM from "@/lib/server/impressao";
 import * as IN from "@/lib/server/integracao";
+import * as T from "@/lib/server/tarefas";
+import * as PR from "@/lib/server/produtividade";
 import { Erro } from "@/lib/server/comum";
 
 export const dynamic = "force-dynamic";
@@ -199,6 +201,10 @@ const rotas: [string, string, Handler][] = [
 
   // ---------- alertas e auditoria (só consulta) ----------
   ["GET", "alertas", ({ usuario }) => AL.listar(usuario!)],
+  // ---------- tarefas (fila livre) e produtividade ----------
+  ["GET", "tarefas/resumo", ({ usuario }) => T.resumo(usuario!)],
+  ["GET", "produtividade", ({ q }) => PR.painel(q)],
+  ["GET", "produtividade/pessoa", ({ q }) => PR.pessoa(q)],
   ["GET", "auditoria", ({ q }) => AC.listar(q)],
   ["GET", "auditoria/limpeza/limite", ({ usuario }) => { exigirAdmin(usuario); return LP.limites(); }],
   ["GET", "auditoria/limpeza/previa", ({ q, usuario }) => { exigirAdmin(usuario); return LP.previa(q.get("antes")); }],

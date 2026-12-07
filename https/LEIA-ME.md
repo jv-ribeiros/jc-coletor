@@ -1,8 +1,31 @@
-# HTTPS no servidor local (sem domínio)
+# HTTPS com domínio (recomendado): nada para instalar nos coletores
+
+Endereço: `cliente.coletor.portaljc.com.br`, com certificado público (Let's Encrypt), renovado sozinho.
+
+**Uma vez só (no Cloudflare):** My Profile › API Tokens › Create Token › modelo **Edit zone DNS** › Zone Resources: *Specific zone* `portaljc.com.br` › Create. Guarde a chave: ela é pedida na 1ª instalação de cada cliente.
+
+**Em cada cliente:**
+1. Fixe o IP do servidor (no Windows ou reserva no roteador).
+2. Abra `instalar-https.bat`, aceite a permissão de administrador e escolha **1 - Com domínio**.
+3. Digite o nome do cliente (ex.: `minas`) e cole a chave do Cloudflare.
+4. Ele cria sozinho o registro `minas.coletor.portaljc.com.br → IP interno` no Cloudflare, pede o certificado e confere.
+5. Nos coletores: **sincronize as leituras no endereço antigo**, abra `https://minas.coletor.portaljc.com.br/coletor` e toque em **Instalar**. Apague o atalho antigo.
+
+Rodar de novo (IP mudou): não pergunta nada, só atualiza o DNS.
+
+- Precisa do `caddy.exe` **com o módulo do Cloudflare** nesta pasta. Baixe em
+  https://caddyserver.com/api/download?os=windows&arch=amd64&p=github.com/caddy-dns/cloudflare e troque o `caddy.exe`.
+- Se o coletor não abrir o endereço novo: o roteador pode bloquear nome público apontando para IP interno (proteção contra "DNS rebinding"). Libere `coletor.portaljc.com.br` nessa proteção. O instalador avisa quando a rede não resolve o nome.
+- Quem já usava o HTTPS pelo IP continua funcionando pelo IP até passar para o endereço novo.
+- A chave do Cloudflare fica em `dados` (só administradores). Se um servidor for comprometido, apague a chave no Cloudflare e crie outra.
+- Problema no certificado: `dados/caddy.log`.
+
+# HTTPS sem domínio (autoridade própria)
+
+Só se não der para usar o domínio: o certificado tem que ser instalado em cada coletor.
 
 1. Fixe o IP do servidor (no Windows ou reserva no roteador). Se mudar, rode o `instalar-https.bat` de novo.
-2. Abra `instalar-https.bat` e aceite a permissão de administrador. O Caddy já vem junto. Se houver mais de uma rede, escolha a dos coletores.
-3. No fim aparecem os dois endereços: o do certificado e o do sistema. Se a porta 443 ou 80 estiver ocupada, ele usa outra e mostra.
+2. Abra `instalar-https.bat`, aceite a permissão de administrador e escolha **2 - Sem domínio**. Se a porta 443 ou 80 estiver ocupada, ele usa outra e mostra.
 
 ## Em cada coletor
 1. **Sincronize as leituras no endereço antigo.** As não enviadas não passam para o novo.

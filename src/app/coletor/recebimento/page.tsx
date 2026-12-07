@@ -35,7 +35,7 @@ function quando(x: Row): [string, boolean] {
 }
 
 function Inicio() {
-  const pedir = Number(useSearchParams().get("id") || 0), toast = useToast();
+  const sp = useSearchParams(), pedir = Number(sp.get("id") || 0), fichaDe = Number(sp.get("pedido") || 0), toast = useToast();
   const [c, setC] = useState<Row | null>(null), [ficha, setFicha] = useState<number | null>(null), [b, setB] = useState(""), [danfe, setDanfe] = useState("");
   const [l, setL] = useState<Row[] | null>(null), [erro, setErro] = useState(""), [oc, setOc] = useState(false);
   const ler = useCallback(async () => {
@@ -43,6 +43,8 @@ function Inicio() {
     try { setL(await api<Row[]>(`recebimento/fila${b.trim() ? `?q=${encodeURIComponent(b.trim())}` : ""}`)); } catch (e) { setErro((e as Error).message); setL((x) => x ?? []); }
   }, [b]);
   useEffect(() => { if (pedir) api(`recebimento/${pedir}`).then(setC).catch((e) => setErro((e as Error).message)); }, [pedir]);
+  // ?pedido=: veio da faixa de tarefa nova, abre a ficha dele
+  useEffect(() => { if (fichaDe) { setFicha(fichaDe); history.replaceState(null, "", "/coletor/recebimento"); } }, [fichaDe]);
   useEffect(() => { if (!c && ficha == null) { const t = setTimeout(ler, b ? 400 : 0); return () => clearTimeout(t); } }, [ler, c, ficha, b]);
   // bipou a DANFE na busca: acha o fornecedor e a chave segue para a abertura
   useEffect(() => { const d = chaveDanfe(b); if (d.length === 44 && d === b.trim()) setDanfe(d); }, [b]);

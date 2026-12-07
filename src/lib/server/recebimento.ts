@@ -100,7 +100,7 @@ const numeroDaChave = (ch: string) => String(Number(ch.slice(25, 34)));
 // ---------- coletor ----------
 function linha(x: Row, s: Row | undefined, u: Usuario) {
   const ab = s && ABERTOS.includes(s.status) ? s : null;
-  return { pedido: num(x.NUMDOC), fornecedor: nomeFor(x), pedfor: txt(x.PEDFOR), previsto: dia(x.PREV), emissao: dia(x.DATDOC), itens: num(x.N),
+  return { pedido: num(x.NUMDOC), fornecedor: nomeFor(x), pedfor: txt(x.PEDFOR), previsto: dia(x.PREV), emissao: dia(x.DATDOC), liberado: dia(x.DATLIB), itens: num(x.N),
     aberto: ab ? { id: ab.id, usuario: ab.usuario, meu: ab.codfun === u.codfun, recontagem: ab.status === "RECONTANDO" } : null,
     restante: !!s && s.status === "ENCERRADO" && !!s.restante, recebido: jaRecebido(s) };
 }

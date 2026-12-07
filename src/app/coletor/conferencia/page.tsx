@@ -49,7 +49,7 @@ function Cartao({ x, abrir, rom, pos }: { x: Row; abrir: () => void; rom?: boole
 }
 
 function Fila() {
-  const pedir = Number(useSearchParams().get("id") || 0), toast = useToast();
+  const sp = useSearchParams(), pedir = Number(sp.get("id") || 0), fichaDe = Number(sp.get("pedido") || 0), toast = useToast();
   const [c, setC] = useState<Row | null>(null), [v, setV] = useState<Vista>({ t: "lista" }), [aba, setAba] = useState<"pedidos" | "romaneios">("pedidos");
   const [b, setB] = useState(""), [l, setL] = useState<Row[] | null>(null), [lq, setLq] = useState(""), [roms, setRoms] = useState<Row[] | null>(null), [erro, setErro] = useState(""), [oc, setOc] = useState(false);
   const ler = useCallback(async () => {
@@ -61,6 +61,8 @@ function Fila() {
     } catch (e) { setErro((e as Error).message); setL((x) => x ?? []); setRoms((x) => x ?? []); }
   }, [aba, b]);
   useEffect(() => { if (pedir) api(`conferencia/${pedir}`).then(setC).catch((e) => setErro((e as Error).message)); }, [pedir]);
+  // ?pedido=: veio da faixa de tarefa nova, abre a ficha dele
+  useEffect(() => { if (fichaDe) { setV({ t: "ficha", n: fichaDe }); history.replaceState(null, "", "/coletor/conferencia"); } }, [fichaDe]);
   useEffect(() => { if (v.t === "lista" && !c) { const t = setTimeout(ler, b ? 400 : 0); return () => clearTimeout(t); } }, [ler, v, c, b]);
   async function abrir(f: () => Promise<Row>) { if (oc) return; setOc(true); try { setC(await f()); } catch (e) { toast((e as Error).message, "erro"); } finally { setOc(false); } }
   const voltar = () => { setC(null); if (pedir) history.replaceState(null, "", "/coletor/conferencia"); };

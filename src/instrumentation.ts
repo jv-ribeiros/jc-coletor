@@ -20,6 +20,10 @@ export async function register() {
   setInterval(() => integ.enviarPendentes().catch((e) => console.error("[INTEGRACAO]", e)), 30_000).unref?.();
   // lança no Lieto o que ficou pronto e traz o faturamento do Lieto de volta
   setInterval(() => integ.sincronizar().catch((e) => console.error("[INTEGRACAO]", e)), 60_000).unref?.();
+  // fila livre de tarefas: descobre o que entrou e o que foi pego ou concluído (a 1ª passada logo ao subir)
+  const tarefas = await import("@/lib/server/tarefas");
+  const vigiar = () => tarefas.vigiar().catch((e) => console.error("[TAREFAS]", e));
+  setTimeout(vigiar, 5_000); setInterval(vigiar, 30_000).unref?.();
   // reconfere a cada 10 minutos (alguém pode atualizar o Lieto com o sistema no ar)
   setInterval(() => ddl.verificar().catch(() => {}), 10 * 60_000).unref?.();
 }

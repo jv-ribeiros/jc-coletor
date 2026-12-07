@@ -107,6 +107,18 @@ body.coletor button, body.coletor a, body.coletor label { touch-action: manipula
 .linha b { display: block; font-size: 19px; line-height: 1.25; letter-spacing: -.01em; }
 .linha small { display: block; font-size: 14.5px; color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .linha:disabled { opacity: .5; }
+/* "Para fazer" e a faixa de tarefa nova (design/pages/tarefas-coletor_v1.html) */
+.linha .icl { width: 44px; height: 44px; border-radius: 14px; background: var(--color-canvas); display: grid; place-items: center; flex: none; } .linha .icl svg { width: 24px; height: 24px; }
+.linha .qt { font-size: 26px; font-weight: 700; letter-spacing: -.02em; min-width: 34px; text-align: right; }
+.linha.novo { outline: 3px solid #2a4a8a; outline-offset: -3px; }
+.linha .nv { display: inline-block; font-size: 12.5px; font-weight: 700; background: #2a4a8a; color: #fff; border-radius: 8px; padding: 2px 7px; margin-left: 6px; vertical-align: 3px; letter-spacing: 0; }
+.faixa { position: fixed; left: 50%; transform: translateX(-50%); top: 10px; width: calc(100% - 20px); max-width: 540px; z-index: 60; background: var(--color-brand-800); color: #fff; border-radius: 22px; padding: 12px 10px 12px 16px;
+  box-shadow: 0 10px 30px #0004; display: flex; gap: 12px; align-items: center; animation: faixa .25s ease-out; }
+.faixa > svg { width: 28px; height: 28px; flex: none; } .faixa > div { flex: 1; min-width: 0; }
+.faixa b { display: block; font-size: 17px; line-height: 1.25; } .faixa small { display: block; font-size: 14px; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.faixa .ver { background: #fff; color: var(--color-brand-800); border-radius: 14px; padding: 12px 16px; font-weight: 700; font-size: 15px; flex: none; }
+.faixa .fx { width: 40px; height: 40px; display: grid; place-items: center; color: #fff; opacity: .8; flex: none; } .faixa .fx svg { width: 22px; height: 22px; }
+@keyframes faixa { from { transform: translate(-50%, -120%); } to { transform: translate(-50%, 0); } }
 .pilula { font-size: 17px; font-weight: 700; background: var(--sv); border-radius: 14px; padding: 8px 12px; white-space: nowrap; }
 .pilula.verde { background: #e2f3ea; color: var(--ok); } .pilula.rosa { background: #fdeaee; color: #a51d39; }
 .grade { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

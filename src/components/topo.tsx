@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightLeft, Boxes, ChevronDown, Menu, ClipboardCheck, FileCode2, History, KeyRound, Plug, Undo2, PackageOpen, PackageCheck, Factory, LayoutGrid, LogOut, ScanBarcode, ShieldAlert, ShieldCheck, Shuffle, Warehouse } from "lucide-react";
+import { ArrowRightLeft, Boxes, ChevronDown, Menu, ClipboardCheck, FileCode2, History, KeyRound, Plug, Gauge, Undo2, PackageOpen, PackageCheck, Factory, LayoutGrid, LogOut, ScanBarcode, ShieldAlert, ShieldCheck, Shuffle, Warehouse } from "lucide-react";
 import { sair, useEmpresa } from "@/components/acesso";
 import { cx } from "@/components/ui";
 import { api, ls, sessao, type Row } from "@/lib/client";
@@ -48,7 +48,7 @@ export function useConformidade() {
   return s;
 }
 
-const PERM: Record<string, string[]> = { "/inventario": ["inventario", "inventario_gestao", "inventario_lancar"], "/producao": ["producao", "producao_gestao"], "/movimentos": ["transferencia", "transformacao", "kit", "retorno", "perda"], "/xml": ["xml"], "/permissoes": ["admin"], "/conferencia": ["conferencia_gestao"], "/recebimento": ["recebimento_gestao"], "/auditoria": ["auditoria"], "/integracao": ["pedidos_api"] };
+const PERM: Record<string, string[]> = { "/inventario": ["inventario", "inventario_gestao", "inventario_lancar"], "/producao": ["producao", "producao_gestao"], "/movimentos": ["transferencia", "transformacao", "kit", "retorno", "perda"], "/xml": ["xml"], "/permissoes": ["admin"], "/conferencia": ["conferencia_gestao"], "/recebimento": ["recebimento_gestao"], "/auditoria": ["auditoria"], "/integracao": ["pedidos_api"], "/produtividade": ["produtividade"] };
 const MODULOS = [
   { href: "/", n: "Painel", icone: LayoutGrid, ativo: (r: string) => r === "/" },
   { href: "/inventario", n: "Inventário", icone: Warehouse, ativo: (r: string) => r.startsWith("/inventario") },
@@ -58,6 +58,7 @@ const MODULOS = [
   { href: "/recebimento", n: "Recebimento", icone: PackageCheck, ativo: (r: string) => r.startsWith("/recebimento") },
   { href: "/xml", n: "XML", icone: FileCode2, ativo: (r: string) => r.startsWith("/xml") },
   { href: "/integracao", n: "Pedidos API", icone: Plug, ativo: (r: string) => r.startsWith("/integracao") },
+  { href: "/produtividade", n: "Produtividade", icone: Gauge, ativo: (r: string) => r.startsWith("/produtividade") },
   { href: "/auditoria", n: "Auditoria", icone: History, ativo: (r: string) => r.startsWith("/auditoria") },
   { href: "/permissoes", n: "Liberações", icone: KeyRound, ativo: (r: string) => r.startsWith("/permissoes") },
   { href: "/sistema", n: "Sistema", icone: ShieldCheck, ativo: (r: string) => r.startsWith("/sistema") },

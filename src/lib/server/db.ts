@@ -73,6 +73,12 @@ CREATE TRIGGER IF NOT EXISTS auditoria_limpeza_nao_update BEFORE UPDATE ON audit
 CREATE TRIGGER IF NOT EXISTS auditoria_limpeza_nao_delete BEFORE DELETE ON auditoria_limpeza BEGIN SELECT RAISE(ABORT, 'Auditoria não pode ser alterada nem apagada'); END;
 CREATE TABLE IF NOT EXISTS observacoes (id INTEGER PRIMARY KEY, modulo TEXT, ref TEXT, texto TEXT, por TEXT, em TEXT);
 CREATE TABLE IF NOT EXISTS opcoes (chave TEXT PRIMARY KEY, valor TEXT);
+-- fila livre de tarefas (src/lib/server/tarefas.ts): o vigia registra quando cada uma apareceu, foi pega e concluída
+CREATE TABLE IF NOT EXISTS tarefas (id INTEGER PRIMARY KEY, tipo TEXT NOT NULL, ref INTEGER NOT NULL, descricao TEXT, detalhe TEXT, itens INTEGER, liberado TEXT,
+  disponivel_em TEXT NOT NULL, disp_lieto INTEGER NOT NULL DEFAULT 0, visto_em TEXT NOT NULL, inicial INTEGER NOT NULL DEFAULT 0,
+  pego_em TEXT, pego_por TEXT, codfun INTEGER, fim_em TEXT, saiu_em TEXT);
+CREATE INDEX IF NOT EXISTS ix_tarefas_abertas ON tarefas (tipo, ref) WHERE fim_em IS NULL AND saiu_em IS NULL;
+CREATE INDEX IF NOT EXISTS ix_tarefas_pego ON tarefas (pego_em);
 CREATE TABLE IF NOT EXISTS xmls (chave TEXT PRIMARY KEY, arquivo TEXT, conteudo TEXT, numero INTEGER, serie TEXT, emissao TEXT, valor REAL, recebido_em TEXT);
 CREATE TABLE IF NOT EXISTS xml_cancelados (chave TEXT PRIMARY KEY, em TEXT);
 CREATE TABLE IF NOT EXISTS xml_depara (emitente TEXT, cprod TEXT, un TEXT, codpro TEXT, fator REAL, por TEXT, em TEXT, PRIMARY KEY (emitente, cprod, un));
