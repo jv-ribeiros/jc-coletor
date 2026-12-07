@@ -68,6 +68,7 @@ function Detalhe({ id, mudou }: { id: number; mudou: () => void }) {
     setOc(true);
     try { setP(await api(`integracao/pedidos/${id}/${a}`, body)); toast("Feito.", "ok"); mudou(); } catch (e) { toast((e as Error).message, "erro"); } finally { setOc(false); }
   }
+  const pgI = usePaginacao(((p?.analise?.itens || []) as Row[]), 25, id);
   if (!p) return <p className="p-6 text-sm text-muted">Carregando…</p>;
   const f = p.fatura, an = p.analise, aberto = p.situacao === "RECEBIDO";
   const btnV = (x: Row) => aberto && <Button size="sm" variant="ghost" onClick={() => setVinc(x)}>{x.destino ? "Trocar" : "Vincular"}</Button>;
@@ -95,14 +96,14 @@ function Detalhe({ id, mudou }: { id: number; mudou: () => void }) {
       <div><div className="mb-1 font-medium">Itens</div>
         <div className="scroll-fino overflow-x-auto rounded-lg border border-line"><table className="w-full text-[12.5px]">
           <thead className="text-left text-muted"><tr className="border-b border-line"><th className="px-2 py-1.5 font-medium">Código deles</th><th className="px-2 py-1.5 font-medium">Qtd</th><th className="px-2 py-1.5 font-medium">Produto no Lieto</th><th /></tr></thead>
-          <tbody>{an.itens.map((i: Row) => (
+          <tbody>{pgI.itens.map((i: Row) => (
             <tr key={i.n} className="border-b border-line last:border-0 align-top">
               <td className="px-2 py-1.5"><b>{i.codigo}</b>{i.unidade ? ` ${i.unidade}` : ""}<div className="text-muted">{i.descricao}</div></td>
               <td className="px-2 py-1.5 tabular">{i.quantidade}{i.destino && i.fator !== 1 ? <div className="text-muted">× {i.fator} = {+(i.quantidade * i.fator).toFixed(4)}</div> : null}</td>
               <td className="px-2 py-1.5">{i.destino ? <>{i.destino} · {i.nome}</> : <span className="text-amber-700">sem vínculo</span>}</td>
               <td className="px-2 py-1.5 text-right">{btnV({ tipo: "produto", codigo: i.codigo, unidade: i.unidade, descricao: i.descricao, destino: i.destino, fator: i.fator })}</td>
             </tr>))}</tbody>
-        </table></div></div>
+        </table></div>{pgI.controles}</div>
       <details><summary className="cursor-pointer font-medium">Dados recebidos (JSON)</summary><pre className="scroll-fino mt-1 max-h-[50vh] overflow-auto rounded-lg bg-slate-900 p-3 text-[12px] text-slate-100">{JSON.stringify(p.dados, null, 2)}</pre></details>
       {p.situacao === "RECEBIDO" && <Field label="Motivo (para cancelar)"><input className={inputCls} value={motivo} onChange={(e) => setMotivo(e.target.value)} /></Field>}
       <div className="flex flex-wrap gap-2">
@@ -128,7 +129,7 @@ function Vinculos() {
   const toast = useToast(), [l, setL] = useState<Row[]>([]), [b, setB] = useState(""), { confirmar, dialogo } = useConfirm();
   const ler = useCallback(() => api<Row[]>("integracao/vinculos").then(setL).catch((e) => toast(e.message, "erro")), [toast]);
   useEffect(() => { ler(); }, [ler]);
-  const q = b.trim().toUpperCase(), f = l.filter((v) => !q || `${v.origem} ${v.codigo} ${v.destino} ${v.nome}`.toUpperCase().includes(q));
+  const q = b.trim().toUpperCase(), f = l.filter((v) => !q || `${v.origem} ${v.codigo} ${v.destino} ${v.nome}`.toUpperCase().includes(q)), pg = usePaginacao(f, 25, q);
   async function remover(v: Row) {
     if (!(await confirmar({ titulo: "Remover vínculo?", texto: `${v.origem}: ${v.codigo} → ${v.destino}. Os pedidos abertos com esse código voltam a ficar pendentes.`, perigo: true }))) return;
     try { await api("integracao/vinculos/remover", v); ler(); } catch (e) { toast((e as Error).message, "erro"); }
@@ -139,7 +140,7 @@ function Vinculos() {
         <span className="text-sm text-muted">Criados ao vincular dentro do pedido. Valem para todas as chaves da origem.</span></div>
       <div className="scroll-fino overflow-x-auto"><table className="w-full text-[13px]">
         <thead className="text-left text-[12px] text-muted"><tr className="border-b border-line">{["Origem", "Tipo", "Código deles", "No Lieto", "Fator", "Por", ""].map((h) => <th key={h} className="whitespace-nowrap px-4 py-2.5 font-medium">{h}</th>)}</tr></thead>
-        <tbody>{f.map((v) => (
+        <tbody>{pg.itens.map((v) => (
           <tr key={`${v.origem}|${v.tipo}|${v.codigo}|${v.unidade}`} className="border-b border-line last:border-0">
             <td className="px-4 py-2.5">{v.origem}</td><td className="px-4 py-2.5">{v.tipo === "produto" ? "Produto" : "Condição"}</td>
             <td className="px-4 py-2.5 font-medium">{v.codigo}{v.unidade ? ` ${v.unidade}` : ""}</td><td className="px-4 py-2.5">{v.destino} · {v.nome}</td>
@@ -147,14 +148,14 @@ function Vinculos() {
             <td className="px-4 py-2.5 text-right"><Button size="sm" variant="danger" onClick={() => remover(v)}>Remover</Button></td>
           </tr>))}</tbody>
       </table></div>
-      {!f.length && <p className="p-8 text-center text-sm text-muted">Nenhum vínculo.</p>}{dialogo}
+      {!f.length && <p className="p-8 text-center text-sm text-muted">{l.length ? "Nenhum vínculo com essa busca." : "Nenhum vínculo."}</p>}<div className="px-4">{pg.controles}</div>{dialogo}
     </Card>
   );
 }
 
 function Chaves() {
   const toast = useToast(), [l, setL] = useState<Row[]>([]), [nova, setNova] = useState<Row | null>(null), [criada, setCriada] = useState<Row | null>(null), [oc, setOc] = useState(false), { confirmar, dialogo } = useConfirm();
-  const ler = useCallback(() => api<Row[]>("integracao/chaves").then(setL).catch((e) => toast(e.message, "erro")), [toast]);
+  const ler = useCallback(() => api<Row[]>("integracao/chaves").then(setL).catch((e) => toast(e.message, "erro")), [toast]), pg = usePaginacao(l, 25);
   useEffect(() => { ler(); }, [ler]);
   const [vends, setVends] = useState<Row[] | null>(null);
   useEffect(() => { if (nova && !vends) api<Row[]>("integracao/chaves/vendedores").then(setVends).catch((e) => toast(e.message, "erro")); }, [nova, vends, toast]);
@@ -178,7 +179,7 @@ function Chaves() {
       <div className="flex items-center justify-between border-b border-line p-4"><span className="text-sm text-muted">Uma chave por vendedor. Chaves da mesma origem usam os mesmos vínculos. A chave só aparece na criação.</span><Button onClick={() => setNova({ origem: origens[0] || "", codven: "", nomven: "", webhook: "" })}>Nova chave</Button></div>
       <div className="scroll-fino overflow-x-auto"><table className="w-full text-[13px]">
         <thead className="text-left text-[12px] text-muted"><tr className="border-b border-line">{["Origem", "Vendedor no Lieto", "Chave", "Webhook", "Pedidos", "Último uso", "Criada", ""].map((h) => <th key={h} className="whitespace-nowrap px-4 py-2.5 font-medium">{h}</th>)}</tr></thead>
-        <tbody>{l.map((k) => (
+        <tbody>{pg.itens.map((k) => (
           <tr key={k.id} className={"border-b border-line last:border-0 " + (k.ativa ? "" : "text-muted line-through")}>
             <td className="px-4 py-2.5">{k.origem || "—"}</td><td className="px-4 py-2.5 font-medium">{k.codven ? `${k.codven} · ${k.nomven || k.nome}` : k.nome}</td><td className="px-4 py-2.5 font-mono">{k.prefixo}…</td>
             <td className="max-w-[240px] truncate px-4 py-2.5" title={k.webhook || ""}>{k.webhook || "—"}</td><td className="px-4 py-2.5 tabular">{k.pedidos}</td>
@@ -186,7 +187,7 @@ function Chaves() {
             <td className="whitespace-nowrap px-4 py-2.5 text-right">{k.ativa ? <><Button size="sm" variant="ghost" onClick={() => webhook(k)}>Webhook</Button><Button size="sm" variant="danger" onClick={() => revogar(k)}>Revogar</Button></> : `revogada ${fdata(k.revogada_em)}`}</td>
           </tr>))}</tbody>
       </table></div>
-      {!l.length && <p className="p-8 text-center text-sm text-muted">Nenhuma chave criada.</p>}
+      {!l.length && <p className="p-8 text-center text-sm text-muted">Nenhuma chave criada.</p>}<div className="px-4">{pg.controles}</div>
       <Modal aberto={!!nova} onClose={() => setNova(null)} titulo="Nova API key" rodape={<><Button variant="secondary" onClick={() => setNova(null)}>Voltar</Button><Button loading={oc} disabled={!nova?.origem?.trim() || !nova?.codven} onClick={criar}>Criar</Button></>}>
         {nova && <div className="space-y-3">
           <Field label="Origem *" hint="De onde vêm os pedidos (ex.: PROMOTORIA). Os vínculos de produto e condição são da origem."><input className={inputCls} list="origens-api" value={nova.origem} onChange={(e) => setNova({ ...nova, origem: e.target.value.toUpperCase() })} autoFocus /><datalist id="origens-api">{origens.map((o) => <option key={o} value={o} />)}</datalist></Field>

@@ -222,7 +222,8 @@ export function usePaginacao<T>(lista: T[], porPadrao = 50, chave: unknown = "")
   useEffect(() => { setPagina(1); }, [chave, por]);
   const p = Math.min(pagina, paginas);
   const itens = lista.slice((p - 1) * por, p * por);
-  const controles = total > Math.min(por, 25) ? <Paginacao pagina={p} paginas={paginas} total={total} por={por} mudar={setPagina} mudarPor={setPor} /> : null;
+  // sempre visível quando há linhas: mostra "1–4 de 4" e deixa trocar quantas por página
+  const controles = total > 0 ? <Paginacao pagina={p} paginas={paginas} total={total} por={por} mudar={setPagina} mudarPor={setPor} /> : null;
   return { itens, controles, inicio: (p - 1) * por };
 }
 
@@ -246,7 +247,7 @@ export function Paginacao({ pagina, paginas, total, por, mudar, mudarPor }:
       </div>
       {mudarPor && (
         <select value={por} onChange={(e) => mudarPor(Number(e.target.value))} className="h-8 rounded-lg border border-line bg-white px-2 text-[13px] text-ink">
-          {[25, 50, 100, 200].map((n) => <option key={n} value={n}>{n} por página</option>)}
+          {[10, 25, 50, 100, 200].map((n) => <option key={n} value={n}>{n} por página</option>)}
         </select>
       )}
     </div>

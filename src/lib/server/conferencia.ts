@@ -397,3 +397,73 @@ export const listar = () => (db().prepare("SELECT * FROM conferencias ORDER BY i
   const it = JSON.parse(c.itens) as Item[];
   return { id: c.id, pedido: c.pedido, romaneio: c.romaneio, cliente: c.cliente, status: c.status, modo: c.modo || "CEGA", aguarda: !!c.aguarda_em, usuario: c.usuario, criado_em: c.criado_em, fim_em: c.fim_em, numide: c.numide, erro: c.erro, pedidos: c.pedidos ? (JSON.parse(c.pedidos) as Ped[]).length : 1, itens: it.length, divergentes: it.filter((i) => final(i) !== i.qtd).length };
 });
+
+// ---------- relatório da gestão (tela /conferencia) ----------
+// Tudo sai das conferências gravadas aqui (conferencias + conf_leituras); só "na fila" lê o Lieto (a mesma fila do coletor).
+// Período: de/ate (AAAA-MM-DD, padrão hoje) pelo início da conferência; "em aberto" é sempre agora.
+const PARADA_MIN = 20;
+const minutos = (a?: string | null, b?: string | null) => (a && b ? Math.max(0, (new Date(b.replace(" ", "T")).getTime() - new Date(a.replace(" ", "T")).getTime()) / 60000) : 0);
+const diaOk = (s: unknown, padrao: string) => (typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : padrao);
+function periodo(q: URLSearchParams) {
+  const hj = agora().slice(0, 10), de = diaOk(q.get("de"), hj), ate = diaOk(q.get("ate"), hj);
+  return de <= ate ? { de, ate } : { de: ate, ate: de };
+}
+const doPeriodo = (q: URLSearchParams) => { const { de, ate } = periodo(q); return db().prepare("SELECT * FROM conferencias WHERE criado_em >= ? AND criado_em < date(?, '+1 day') ORDER BY id DESC").all(de, ate) as Row[]; };
+const linhaLista = (c: Row) => {
+  const it = JSON.parse(c.itens) as Item[];
+  return { id: c.id, pedido: c.pedido, romaneio: c.romaneio, cliente: c.cliente, status: c.status, modo: c.modo || "CEGA", aguarda: !!c.aguarda_em, usuario: c.usuario, criado_em: c.criado_em, fim_em: c.fim_em, numide: c.numide, erro: c.erro,
+    pedidos: c.pedidos ? (JSON.parse(c.pedidos) as Ped[]).length : 1, itens: it.length, divergentes: it.filter((i) => final(i) !== i.qtd).length, minutos: c.fim_em ? Math.round(minutos(c.criado_em, c.fim_em)) : null };
+};
+export const historico = (q: URLSearchParams) => doPeriodo(q).map(linhaLista);
+
+export async function relatorio(q: URLSearchParams) {
+  const { de, ate } = periodo(q), agoraTxt = agora(), conf = doPeriodo(q);
+  // em aberto: esperando a gestão primeiro, depois a parada há mais tempo
+  const ult = db().prepare("SELECT MAX(em) em FROM conf_leituras WHERE conf_id = ?");
+  const abertasL = (db().prepare("SELECT * FROM conferencias WHERE status IN ('CONTANDO','RECONTANDO')").all() as Row[]).map((c) => {
+    const it = JSON.parse(c.itens) as Item[], rec = c.status === "RECONTANDO", alvo = rec ? it.filter((i) => i.numrec > 0) : it;
+    const ultima = (ult.get(c.id) as Row | undefined)?.em || null, semLer = minutos(ultima || c.criado_em, agoraTxt);
+    return { ...linhaLista(c), lidos: alvo.filter((i) => (rec ? i.rec : i.con) > 0).length, total: alvo.length, ultima, minutos: Math.round(minutos(c.criado_em, agoraTxt)),
+      semLer: Math.round(semLer), parada: !c.aguarda_em && semLer > PARADA_MIN };
+  }).sort((a, b) => Number(b.aguarda) - Number(a.aguarda) || b.semLer - a.semLer);
+
+  // faltas: item a item, só o que é definitivo ou está esperando decisão (cancelada não entra: a contagem foi descartada)
+  const faltas: Row[] = [];
+  for (const c of [...conf.filter((x) => x.status === "ENCERRADA" || x.status === "CONFERIDA"), ...(db().prepare("SELECT * FROM conferencias WHERE status = 'CONTANDO' AND aguarda_em IS NOT NULL").all() as Row[])]) {
+    const esperando = c.status === "CONTANDO";
+    for (const i of JSON.parse(c.itens) as Item[]) {
+      const f = r4(i.qtd - final(i));
+      if (f === 0) continue;
+      faltas.push({ conf: c.id, quando: esperando ? c.aguarda_em : c.fim_em, pedido: c.pedido, romaneio: c.romaneio, cliente: c.cliente, codpro: i.codpro, nompro: i.nompro, unipro: i.unipro, qtd: i.qtd, conferido: final(i), falta: f, usuario: c.usuario, situacao: esperando ? "ESPERANDO" : "ENCERRADA" });
+    }
+  }
+  faltas.sort((a, b) => String(b.quando || "").localeCompare(String(a.quando || "")));
+  const rk = new Map<string, Row>();
+  for (const f of faltas) if (f.falta > 0) { const r = rk.get(f.codpro) || { codpro: f.codpro, nompro: f.nompro, unipro: f.unipro, vezes: 0, falta: 0 }; r.vezes++; r.falta = r4(r.falta + f.falta); rk.set(f.codpro, r); }
+  const ranking = [...rk.values()].sort((a, b) => b.vezes - a.vezes || b.falta - a.falta);
+
+  // conferentes e números do período
+  const fim = conf.filter((c) => c.status === "CONFERIDA" || c.status === "ENCERRADA");
+  const pessoas = new Map<string, Row>();
+  for (const c of conf) {
+    if (!["CONFERIDA", "ENCERRADA", "CANCELADA"].includes(c.status)) continue;
+    const p = pessoas.get(c.usuario) || { usuario: c.usuario, conferencias: 0, itens: 0, conferidas: 0, encerradas: 0, canceladas: 0, min: 0 };
+    if (c.status === "CANCELADA") p.canceladas++;
+    else { const n = (JSON.parse(c.itens) as Item[]).length; p.conferencias++; p.itens += n; p.min += minutos(c.criado_em, c.fim_em); if (c.status === "CONFERIDA") p.conferidas++; else p.encerradas++; }
+    pessoas.set(c.usuario, p);
+  }
+  const conferentes = [...pessoas.values()].map((p) => ({ usuario: p.usuario, conferencias: p.conferencias, itens: p.itens, semDivergencia: p.conferencias ? Math.round((p.conferidas / p.conferencias) * 100) : null,
+    comFalta: p.encerradas, canceladas: p.canceladas, tempoMedio: p.conferencias ? Math.round(p.min / p.conferencias) : null, itensHora: p.min > 0 ? Math.round(p.itens / (p.min / 60)) : null }))
+    .sort((a, b) => b.conferencias - a.conferencias);
+
+  let filaN: number | null = null, filaDesde: string | null = null;
+  try { const f = await fila(new URLSearchParams()); filaN = f.length; filaDesde = f.map((x) => x.liberado).filter(Boolean).sort()[0] || null; } catch { /* Lieto fora: mostra "—" */ }
+  const conferidas = fim.filter((c) => c.status === "CONFERIDA").length;
+  return {
+    de, ate, paradaMin: PARADA_MIN,
+    numeros: { fila: filaN, filaDesde, emConferencia: abertasL.length, paradas: abertasL.filter((a) => a.parada).length, esperando: abertasL.filter((a) => a.aguarda).length,
+      conferidos: fim.length, itens: fim.reduce((s, c) => s + (JSON.parse(c.itens) as Item[]).length, 0), semDivergencia: fim.length ? Math.round((conferidas / fim.length) * 100) : null, conferidas, encerradas: fim.length - conferidas,
+      tempoMedio: fim.length ? Math.round(fim.reduce((s, c) => s + minutos(c.criado_em, c.fim_em), 0) / fim.length) : null },
+    abertas: abertasL, faltas, ranking, conferentes,
+  };
+}
