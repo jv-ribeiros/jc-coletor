@@ -1,9 +1,10 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Factory, Printer, RefreshCw, Search, Send, X } from "lucide-react";
-import { Topo, useConformidade } from "@/components/topo";
+import { Topo, useConformidade, usePode } from "@/components/topo";
 import { Badge, Button, Card, Carregando, Field, Gaveta, Modal, Stat, Vazio, cx, inputCls, usePaginacao, useToast } from "@/components/ui";
 import { api, baixarCsv, fdata, fq, frs, type Row } from "@/lib/client";
+import { FaixaPedidos, PedidoNoDetalhe, usePedidosEstorno } from "@/components/pedidos-estorno";
 
 const NOME: Record<string, string> = { PENDENTE: "Pendente", LANCADA: "Lançada", ERRO: "Erro", CANCELADA: "Cancelada" };
 const hoje = () => new Date().toLocaleDateString("sv-SE");
@@ -11,7 +12,7 @@ const hoje = () => new Date().toLocaleDateString("sv-SE");
 export default function Producao() {
   const [de, setDe] = useState(hoje().slice(0, 8) + "01"), [ate, setAte] = useState(hoje()), [status, setStatus] = useState(""), [busca, setBusca] = useState("");
   const [d, setD] = useState<Row | null>(null), [sel, setSel] = useState<number | null>(null), [ocupado, setOcupado] = useState(false);
-  const toast = useToast(), conf = useConformidade();
+  const toast = useToast(), conf = useConformidade(), pode = usePode(), pe = usePedidosEstorno(pode(["producao_gestao"]) ? "producao" : "");
   const bloqueada = conf && !conf.rotinas?.find((r: Row) => r.id === "producao")?.ok;
   const carregar = useCallback(() => api(`producao?de=${de}&ate=${ate}${status ? `&status=${status}` : ""}`).then(setD).catch((e) => toast(e.message, "erro")), [de, ate, status, toast]);
   useEffect(() => { carregar(); }, [carregar]);
@@ -44,6 +45,7 @@ export default function Producao() {
           </div>
         </div>
 
+        <FaixaPedidos l={pe.l} abrir={(p) => setSel(p.ref)} />
         <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat label="Apontamentos no período" value={lista.length} />
           <Stat label="Lançadas no Lieto" value={lancadas.length} tone="pos" hint={`${fq(lancadas.reduce((s, p) => s + p.qtd, 0))} unidades`} />
@@ -94,12 +96,12 @@ export default function Producao() {
           )}
         </Card>
       </main>
-      <Detalhe id={sel} fechar={() => setSel(null)} mudou={carregar} />
+      <Detalhe id={sel} fechar={() => setSel(null)} mudou={() => { carregar(); pe.ler(); }} pedido={pe.l.find((p) => p.ref === sel)} />
     </>
   );
 }
 
-function Detalhe({ id, fechar, mudou }: { id: number | null; fechar: () => void; mudou: () => void }) {
+function Detalhe({ id, fechar, mudou, pedido }: { id: number | null; fechar: () => void; mudou: () => void; pedido?: Row }) {
   const [p, setP] = useState<Row | null>(null), [ocupado, setOcupado] = useState(false), [motivo, setMotivo] = useState(""), [cancelando, setCancelando] = useState(false);
   const toast = useToast();
   const carregar = useCallback(() => { if (id) api(`producao/${id}`).then(setP).catch((e) => toast(e.message, "erro")); }, [id, toast]);
@@ -120,6 +122,7 @@ function Detalhe({ id, fechar, mudou }: { id: number | null; fechar: () => void;
             </div>
             <button onClick={fechar} className="rounded-lg p-1.5 text-muted hover:bg-slate-100"><X className="size-5" /></button>
           </div>
+          {pedido && <div className="mt-4"><PedidoNoDetalhe p={pedido} manual={p.status === "LANCADA" ? `Exclua a produção nº ${p.numide} no Lieto.` : undefined} mudou={() => { carregar(); mudou(); }} /></div>}
           {p.erro && <div className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800 ring-1 ring-rose-200"><b>Último erro:</b> {p.erro}</div>}
           {p.obs && <p className="mt-4 whitespace-pre-wrap text-sm"><b>Observação</b><br />{p.obs}</p>}
           {/* a mesma tela do coletor: divide pela montagem do cadastro e imprime meia A4 por palete */}

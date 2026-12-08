@@ -1,4 +1,4 @@
 "use client";
 import { FormKit } from "@/components/movimentos";
-import { Tela } from "@/components/coletor";
-export default function Pagina() { return <Tela titulo="Kit"><FormKit /></Tela>; }
+import { TelaComHistorico } from "@/components/historico";
+export default function Pagina() { return <TelaComHistorico titulo="Kit" tipo="kit" form={(p) => <FormKit {...p} />} />; }

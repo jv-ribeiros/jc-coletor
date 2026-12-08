@@ -25,6 +25,7 @@ import * as IN from "@/lib/server/integracao";
 import * as T from "@/lib/server/tarefas";
 import * as PR from "@/lib/server/produtividade";
 import * as AV from "@/lib/server/avisos";
+import * as H from "@/lib/server/historico";
 import { Erro } from "@/lib/server/comum";
 
 export const dynamic = "force-dynamic";
@@ -153,6 +154,12 @@ const rotas: [string, string, Handler][] = [
   ["GET", "centros", () => M.centros()],
   ["GET", "centros/saldo", ({ q }) => M.saldoCentros(String(q.get("codpro") || ""))],
   ["GET", "movs/:tipo", ({ p }) => M.listar(p[0] as M.Tipo)],
+  // histórico no coletor e pedido de estorno (design/pages/historico-coletor_v2.html)
+  ["GET", "coletor/historico/:tipo", ({ p, q, usuario }) => { q.set("tipo", p[0]); return H.listar(q, usuario!); }],
+  ["POST", "coletor/historico/:tipo/:id/estorno", ({ p, body, usuario }) => H.pedirEstorno({ ...body, tipo: p[0], id: p[1] }, usuario!)],
+  ["GET", "estornos/pedidos", ({ q, usuario }) => H.pedidos(PM.de(usuario!), q)],
+  ["POST", "estornos/pedidos/:id/recusar", ({ p, body, usuario }) => H.responder(Number(p[0]), body, "RECUSADO", usuario!, PM.de(usuario!))],
+  ["POST", "estornos/pedidos/:id/feito", ({ p, body, usuario }) => H.responder(Number(p[0]), body, "FEITO", usuario!, PM.de(usuario!))],
   ["POST", "transferencia", ({ body, usuario }) => M.transferir(body, usuario!)],
   ["GET", "transformacao/opcoes", ({ q }) => M.opcoes(String(q.get("codpro") || ""))],
   ["POST", "kit", ({ body, usuario }) => M.montarKit(body, usuario!)],

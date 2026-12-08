@@ -13,6 +13,7 @@ import { empresaDe } from "./empresas";
 import * as erp from "./erp";
 import * as PD from "./perda";
 import * as R from "./retorno";
+import { resolverPedidos } from "./historico";
 import { Erro, agora, evento, juntar, limparObs, obsErp, r4, r6, type Usuario } from "./comum";
 import { comConexao, consultar, emTransacao, executar, hoje, num, numeroProducao, txt, type Conexao } from "./fb";
 
@@ -101,6 +102,7 @@ export async function lancar(id: number, u: Usuario) {
     });
     db().prepare("UPDATE movs SET status = 'LANCADA', erro = NULL, lancado_em = ? WHERE id = ?").run(agora(), id);
     evento(m.tipo, id, u, "LANÇOU NO LIETO", { codides: linhas.map((l) => l.codide) });
+    if (m.estorno_de) resolverPedidos("mov", m.estorno_de, u); // o estorno entrou no Lieto: fecha o pedido do coletor
     return obter(id);
   } catch (e) {
     db().prepare("UPDATE movs SET status = 'ERRO', erro = ? WHERE id = ?").run((e as Error).message, id);
@@ -132,6 +134,7 @@ export async function cancelar(id: number, u: Usuario, obs?: unknown) {
   try {
     if (await comConexao((c) => jaGravado(c, m.linhas))) throw new Erro("Este movimento já está no Lieto: clique em Lançar para reconciliar.");
     db().prepare("UPDATE movs SET status = 'CANCELADA', obs_fim = ? WHERE id = ?").run(limparObs(obs) || null, id);
+    if (!m.estorno_de) resolverPedidos("mov", id, u);
     evento(m.tipo, id, u, "CANCELOU", limparObs(obs));
     return obter(id);
   } finally { emAndamento.delete(id); }
@@ -149,12 +152,13 @@ export async function estornar(id: number, u: Usuario, obs?: unknown) {
       await emTransacao((t) => PD.excluir(t, m.linhas));
       db().prepare("UPDATE movs SET status = 'ESTORNADA', erro = NULL, obs_fim = ? WHERE id = ?").run(limparObs(obs) || null, id);
       evento("perda", id, u, "ESTORNOU (EXCLUIU NO LIETO)", { codides: (m.linhas as Linha[]).map((l) => l.codide), obs: limparObs(obs) });
+      resolverPedidos("mov", id, u);
       return obter(id);
     } finally { emAndamento.delete(id); }
   }
   const ja = db().prepare("SELECT id FROM movs WHERE estorno_de = ? AND status <> 'CANCELADA'").get(id) as Row | undefined;
   if (ja) throw new Erro(`Já existe o estorno #${ja.id}.`);
-  return registrarELancar(inserir(`estorno-${id}-${Date.now().toString(36)}`, m.tipo, `ESTORNO #${id}: ${m.resumo}`.slice(0, 200), inverter(m.linhas, id), u, { pedido: m.pedido, item: m.item, estornoDe: id, codemp: m.codemp, obs }), u);
+  return registrarELancar(inserir(`estorno-${id}-${Date.now().toString(36)}`, m.tipo, `ESTORNO #${id}: ${m.resumo}`.slice(0, 200), inverter(m.linhas, id), u, { pedido: m.pedido, item: m.item, estornoDe: id, codemp: m.codemp, obs }), u); // lancar() fecha o pedido do coletor quando o estorno entra no Lieto
 }
 
 export const listar = (tipo: Tipo) => (db().prepare(`SELECT m.*, (SELECT e.id FROM movs e WHERE e.estorno_de = m.id AND e.status <> 'CANCELADA') estorno

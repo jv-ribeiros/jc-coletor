@@ -4,6 +4,8 @@ import { Badge, Button, Card, useConfirm, useToast, Vazio } from "@/components/u
 import { Observacao } from "@/components/observacao";
 import { Campo, campoCol } from "@/components/coletor";
 import { api, chave, fatorLido, fq, nomeFator, r4, type Row } from "@/lib/client";
+import { produtoDe, type PropsForm } from "@/components/historico";
+type Props = Partial<PropsForm> & { salvo?: () => void };
 
 export const novoUid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 export function bip(ok: boolean) {
@@ -41,15 +43,17 @@ export function BuscaProduto({ lista, escolher, off }: { lista: Row[] | null; es
   );
 }
 
-export function FormTransferencia({ salvo }: { salvo?: () => void }) {
+export function FormTransferencia({ salvo, inicial, antes }: Props) {
   const lista = useProdutos(), toast = useToast();
   const [cs, setCs] = useState<Row[]>([]), [o, setO] = useState(1), [d, setD] = useState(0), [p, setP] = useState<Row | null>(null), [q, setQ] = useState("");
   const [s, setS] = useState<Row>({}), [obs, setObs] = useState(""), [oc, setOc] = useState(false), [uid, setUid] = useState(novoUid);
   useEffect(() => { api<Row[]>("centros").then(setCs).catch((e) => toast(e.message, "erro")); }, [toast]);
+  useEffect(() => { if (lista && inicial) setP(produtoDe(lista, inicial.itens[0]?.codpro)); }, [lista, inicial]);
   useEffect(() => { setS({}); if (p) api(`centros/saldo?codpro=${encodeURIComponent(p.codpro)}`).then(setS).catch(() => {}); }, [p]);
   async function ok() {
     setOc(true);
     try {
+    if (antes && !(await antes([{ codpro: p!.codpro, nompro: p!.nompro, qtd: r4(numero(q) * (p!.fator || 1)), un: p!.unipro }]))) return;
       const r = await api("transferencia", { uid, obs, codpro: p!.codpro, qtd: r4(numero(q) * (p!.fator || 1)), origem: o, destino: d });
       toast(r.status === "LANCADA" ? "Transferência lançada no Lieto." : `Registrada, mas não lançada: ${r.erro}`, r.status === "LANCADA" ? "ok" : "erro");
       setP(null); setQ(""); setObs(""); setUid(novoUid()); salvo?.();
@@ -72,17 +76,19 @@ export function FormTransferencia({ salvo }: { salvo?: () => void }) {
   );
 }
 
-export function FormKit({ salvo }: { salvo?: () => void }) {
+export function FormKit({ salvo, inicial, antes }: Props) {
   const lista = useProdutos(), toast = useToast();
   const [k, setK] = useState<Row | null>(null), [q, setQ] = useState(""), [itens, setItens] = useState<{ p: Row; q: string }[]>([]), [obs, setObs] = useState("");
   const [oc, setOc] = useState(false), [uid, setUid] = useState(novoUid);
   const mudar = (f: (l: { p: Row; q: string }[]) => { p: Row; q: string }[]) => { setItens(f); setUid(novoUid()); };
+  useEffect(() => { if (lista && inicial) setK(produtoDe(lista, inicial.itens[0]?.codpro)); }, [lista, inicial]);
   // ler de novo o mesmo item soma 1
   const ler = (p: Row) => mudar((l) => l.some((x) => x.p.codpro === p.codpro)
     ? l.map((x) => (x.p.codpro === p.codpro ? { ...x, q: String(r4((numero(x.q) || 0) + (p.fator || 1))) } : x)) : [...l, { p, q: String(r4(p.fator || 1)) }]);
   async function ok() {
     setOc(true);
     try {
+    if (antes && !(await antes([{ codpro: k!.codpro, nompro: k!.nompro, qtd: r4(numero(q) * (k!.fator || 1)), un: k!.unipro }]))) return;
       const r = await api("kit", { uid, obs, kit: k!.codpro, qtd: r4(numero(q) * (k!.fator || 1)), itens: itens.map((x) => ({ codpro: x.p.codpro, qtd: numero(x.q) })) });
       toast(r.status === "LANCADA" ? "Kit lançado no Lieto." : `Registrado, mas não lançado: ${r.erro}`, r.status === "LANCADA" ? "ok" : "erro");
       setK(null); setQ(""); setItens([]); setObs(""); setUid(novoUid()); salvo?.();
@@ -103,15 +109,17 @@ export function FormKit({ salvo }: { salvo?: () => void }) {
   );
 }
 
-export function FormTransformacao({ salvo }: { salvo?: () => void }) {
+export function FormTransformacao({ salvo, inicial, antes }: Props) {
   const lista = useProdutos(), toast = useToast();
   const [o, setO] = useState<Row | null>(null), [ops, setOps] = useState<Row[]>([]), [d, setD] = useState<Row | null>(null), [q, setQ] = useState(""), [qp, setQp] = useState(""), [obs, setObs] = useState("");
   const [oc, setOc] = useState(false), [uid, setUid] = useState(novoUid);
+  useEffect(() => { if (lista && inicial) setO(produtoDe(lista, inicial.saem[0]?.codpro)); }, [lista, inicial]);
   useEffect(() => { setOps([]); setD(null); if (o) api<Row[]>(`transformacao/opcoes?codpro=${encodeURIComponent(o.codpro)}`).then(setOps).catch((e) => toast(e.message, "erro")); }, [o, toast]);
   const op = d && ops.find((x) => x.codpro === d.codpro), sai = r4(numero(q) * (o?.fator || 1)), entra = op ? (op.abre ? sai * op.un : sai / op.un) : r4(numero(qp) * (d?.fator || 1));
   async function ok() {
     setOc(true);
     try {
+    if (antes && !(await antes([{ codpro: d!.codpro, nompro: d!.nompro, qtd: entra, un: d!.unipro }]))) return;
       const r = await api("transformacao", { uid, obs, de: o!.codpro, para: d!.codpro, qtdDe: sai, qtdPara: entra });
       toast(r.status === "LANCADA" ? "Transformação lançada no Lieto." : `Registrada, mas não lançada: ${r.erro}`, r.status === "LANCADA" ? "ok" : "erro");
       setO(null); setQ(""); setQp(""); setObs(""); setUid(novoUid()); salvo?.();

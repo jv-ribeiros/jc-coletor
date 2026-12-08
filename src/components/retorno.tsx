@@ -5,8 +5,9 @@ import { BuscaProduto, Rot, novoUid, numero, rotFator, useProdutos } from "@/com
 import { Observacao } from "@/components/observacao";
 import { Campo, campoCol } from "@/components/coletor";
 import { api, fq, r4, type Row } from "@/lib/client";
+import type { PropsForm } from "@/components/historico";
 
-export function FormRetorno({ salvo }: { salvo?: () => void }) {
+export function FormRetorno({ salvo, antes }: Partial<PropsForm> & { salvo?: () => void }) {
   const lista = useProdutos(), toast = useToast();
   const [op, setOp] = useState<Row>({ motoristas: [], motivos: [], centros: [] }), [tipo, setTipo] = useState("R"), [n, setN] = useState(""), [o, setO] = useState<Row | null>(null), [mot, setMot] = useState(0);
   const [p, setP] = useState<Row | null>(null), [q, setQ] = useState(""), [motivo, setMotivo] = useState(0), [centro, setCentro] = useState(1), [itens, setItens] = useState<Row[]>([]), [oc, setOc] = useState(false), [uid, setUid] = useState(novoUid), [obs, setObs] = useState("");
@@ -19,7 +20,9 @@ export function FormRetorno({ salvo }: { salvo?: () => void }) {
   function incluir() { setItens([...itens, { codpro: p!.codpro, nompro: p!.nompro, unipro: p!.unipro, qtd: real, motivo, centro }]); setP(null); setQ(""); setUid(novoUid()); }
   async function gravar() {
     setOc(true);
-    try { const r = await api("retorno", { uid, obs, tipo, numero: tipo === "A" ? 0 : Number(n), motorista: mot, itens }); toast(r.status === "LANCADA" ? "Retorno lançado no Lieto." : `Registrado, mas não lançado: ${r.erro}`, r.status === "LANCADA" ? "ok" : "erro"); limpar(); setN(""); setObs(""); salvo?.(); }
+    try {
+    if (antes && !(await antes(itens.map((i) => ({ codpro: i.codpro, nompro: i.nompro, qtd: i.qtd, un: i.unipro }))))) return;
+      const r = await api("retorno", { uid, obs, tipo, numero: tipo === "A" ? 0 : Number(n), motorista: mot, itens }); toast(r.status === "LANCADA" ? "Retorno lançado no Lieto." : `Registrado, mas não lançado: ${r.erro}`, r.status === "LANCADA" ? "ok" : "erro"); limpar(); setN(""); setObs(""); salvo?.(); }
     catch (e) { toast((e as Error).message, "erro"); } finally { setOc(false); }
   }
   const sel = (v: number, f: (n: number) => void, l: Row[], off: boolean) => <select className={campoCol} disabled={off} value={v} onChange={(e) => { f(Number(e.target.value)); setUid(novoUid()); }}><option value={0}>Escolha…</option>{l.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}</select>;

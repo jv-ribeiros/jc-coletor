@@ -9,6 +9,7 @@
 //                 PRECUS = PRODUTOS.PRECUS do insumo × QNTCON
 //              1 entrada do produzido, OBSEST "PRODUÇÃO <lote>  - <numide>", NUMLOT = lote, PRECUS = soma acima
 //   Não altera PRODUTOS.PRECUS.
+import { resolverPedidos } from "./historico";
 import type * as FB from "node-firebird";
 import { db, getConfig } from "./db";
 import { empresaDe } from "./empresas";
@@ -187,6 +188,7 @@ export async function cancelar(id: number, body: Row, u: Usuario) {
   } finally { emAndamento.delete(id); }
   db().prepare("UPDATE producoes SET status = 'CANCELADA', cancelado_em = ?, cancelado_por = ?, motivo_cancel = ? WHERE id = ?").run(agora(), u.nome, motivo, id);
   evento("producao", id, u, "CANCELOU", motivo);
+  resolverPedidos("producao", id, u);
   return obter(id);
 }
 

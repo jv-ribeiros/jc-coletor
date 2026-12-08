@@ -74,6 +74,10 @@ CREATE TRIGGER IF NOT EXISTS auditoria_limpeza_nao_delete BEFORE DELETE ON audit
 CREATE TABLE IF NOT EXISTS observacoes (id INTEGER PRIMARY KEY, modulo TEXT, ref TEXT, texto TEXT, por TEXT, em TEXT);
 CREATE TABLE IF NOT EXISTS opcoes (chave TEXT PRIMARY KEY, valor TEXT);
 -- fila livre de tarefas (src/lib/server/tarefas.ts): o vigia registra quando cada uma apareceu, foi pega e concluída
+-- pedido de estorno feito no coletor (src/lib/server/historico.ts): a gestão estorna, cancela, recusa ou marca feito no Lieto
+CREATE TABLE IF NOT EXISTS estorno_pedidos (id INTEGER PRIMARY KEY, modulo TEXT NOT NULL, tipo TEXT NOT NULL, ref INTEGER NOT NULL, resumo TEXT, motivo TEXT,
+  codfun INTEGER, usuario TEXT, em TEXT, situacao TEXT NOT NULL, resposta TEXT, resolvido_por TEXT, resolvido_em TEXT);
+CREATE INDEX IF NOT EXISTS ix_estped ON estorno_pedidos (modulo, ref);
 CREATE TABLE IF NOT EXISTS tarefas (id INTEGER PRIMARY KEY, tipo TEXT NOT NULL, ref INTEGER NOT NULL, descricao TEXT, detalhe TEXT, itens INTEGER, liberado TEXT,
   disponivel_em TEXT NOT NULL, disp_lieto INTEGER NOT NULL DEFAULT 0, visto_em TEXT NOT NULL, inicial INTEGER NOT NULL DEFAULT 0,
   pego_em TEXT, pego_por TEXT, codfun INTEGER, fim_em TEXT, saiu_em TEXT);

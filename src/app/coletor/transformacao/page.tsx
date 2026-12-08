@@ -1,4 +1,4 @@
 "use client";
 import { FormTransformacao } from "@/components/movimentos";
-import { Tela } from "@/components/coletor";
-export default function Pagina() { return <Tela titulo="Transformação"><FormTransformacao /></Tela>; }
+import { TelaComHistorico } from "@/components/historico";
+export default function Pagina() { return <TelaComHistorico titulo="Transformação" tipo="transformacao" form={(p) => <FormTransformacao {...p} />} />; }

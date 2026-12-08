@@ -5,12 +5,15 @@ import { BuscaProduto, Rot, novoUid, numero, useProdutos } from "@/components/mo
 import { Observacao } from "@/components/observacao";
 import { Campo, campoCol } from "@/components/coletor";
 import { api, r4, type Row } from "@/lib/client";
+import { produtoDe, type PropsForm } from "@/components/historico";
 
-export function FormPerda() {
+export function FormPerda({ inicial, antes }: Partial<PropsForm> = {}) {
   const lista = useProdutos(), toast = useToast();
   const [mots, setMots] = useState<Row[] | null>(null), [mot, setMot] = useState(0), [itens, setItens] = useState<{ p: Row; q: string }[]>([]);
   const [obs, setObs] = useState(""), [erro, setErro] = useState(""), [oc, setOc] = useState(false), [uid, setUid] = useState(novoUid);
   useEffect(() => { api<Row[]>("perda/motivos").then(setMots).catch((e) => setErro((e as Error).message)); }, []);
+  // "Lançar mais destes produtos" (histórico): os itens vêm escolhidos, a quantidade vazia
+  useEffect(() => { if (lista && inicial) setItens((inicial.itens as Row[]).map((i) => produtoDe(lista, i.codpro)).filter(Boolean).map((p) => ({ p: p!, q: "" }))); }, [lista, inicial]);
   const mudar = (f: (l: { p: Row; q: string }[]) => { p: Row; q: string }[]) => { setItens(f); setUid(novoUid()); setErro(""); };
   // ler de novo o mesmo item soma
   const ler = (p: Row) => mudar((l) => l.some((x) => x.p.codpro === p.codpro)
@@ -19,6 +22,7 @@ export function FormPerda() {
   async function ok() {
     setOc(true); setErro("");
     try {
+    if (antes && !(await antes(itens.map((x) => ({ codpro: x.p.codpro, nompro: x.p.nompro, qtd: numero(x.q), un: x.p.unipro }))))) return;
       const r = await api("perda", { uid, obs, motivo: mot, itens: itens.map((x) => ({ codpro: x.p.codpro, qtd: numero(x.q) })) });
       if (r.status === "LANCADA") toast("Perda lançada no Lieto."); else setErro(`Registrada, mas não lançada: ${r.erro} Fica em Movimentos para lançar de novo.`);
       setMot(0); setItens([]); setObs(""); setUid(novoUid());

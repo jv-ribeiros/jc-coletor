@@ -6,6 +6,7 @@ import { Topo, usePode } from "@/components/topo";
 import { Badge, Button, Card, Gaveta, inputCls, useConfirm, usePaginacao, useToast } from "@/components/ui";
 import { Observacao } from "@/components/observacao";
 import { api, fdata, fq, type Row } from "@/lib/client";
+import { FaixaPedidos, PedidoNoDetalhe, usePedidosEstorno } from "@/components/pedidos-estorno";
 
 const TIPOS: [string, string][] = [["transferencia", "Transferência"], ["transformacao", "Transformação"], ["kit", "Kit"], ["retorno", "Retorno"], ["perda", "Perdas"]];
 const NOME = Object.fromEntries(TIPOS), SIT: Record<string, string> = { PENDENTE: "Pendente", LANCADA: "Lançado", ERRO: "Erro", CANCELADA: "Cancelado", ESTORNADA: "Estornado" };
@@ -17,10 +18,12 @@ export default function Pagina() {
   useEffect(() => { ler(); const t = setInterval(ler, 15_000); return () => clearInterval(t); }, [ler]);
   const q = b.trim().toUpperCase();
   const f = useMemo(() => l.filter((m) => (!tipo || m.tipo === tipo) && (!st || m.status === st) && (!q || `${m.id} ${m.resumo} ${m.usuario}`.toUpperCase().includes(q))), [l, tipo, st, q]);
-  const { itens, controles } = usePaginacao(f, 25, tipo + st + q), m = l.find((x) => x.id === sel);
+  const { itens, controles } = usePaginacao(f, 25, tipo + st + q), m = l.find((x) => x.id === sel), pe = usePedidosEstorno(livres);
+  const mudou = () => { ler(); pe.ler(); };
   return (
     <><Topo /><main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6">
       <h1 className="text-2xl font-semibold">Movimentos do coletor</h1>
+      <FaixaPedidos l={pe.l} abrir={(p) => setSel(p.ref)} />
       <Card className="mt-4">
         <div className="flex flex-wrap gap-3 border-b border-line p-4">
           <input className={inputCls + " min-w-[220px] flex-1"} placeholder="Produto, operador, número" value={b} onChange={(e) => setB(e.target.value)} />
@@ -37,12 +40,12 @@ export default function Pagina() {
         </table></div>
         {!f.length && <p className="p-8 text-center text-sm text-muted">Nenhum movimento. Eles são feitos no coletor.</p>}<div className="px-4">{controles}</div>
       </Card>
-      <Gaveta aberto={!!m} onClose={() => setSel(null)}>{m && <Detalhe key={m.id} m={m} pode={pode} mudou={ler} />}</Gaveta>
+      <Gaveta aberto={!!m} onClose={() => setSel(null)}>{m && <Detalhe key={m.id} m={m} pode={pode} mudou={mudou} pedido={pe.l.find((p) => p.ref === m.id && p.tipo === m.tipo)} />}</Gaveta>
     </main></>
   );
 }
 
-function Detalhe({ m, pode, mudou }: { m: Row; pode: (r?: string[]) => boolean; mudou: () => void }) {
+function Detalhe({ m, pode, mudou, pedido }: { m: Row; pode: (r?: string[]) => boolean; mudou: () => void; pedido?: Row }) {
   const [oc, setOc] = useState(false), [obs, setObs] = useState(""), toast = useToast(), { confirmar, dialogo } = useConfirm(), viva = ["PENDENTE", "ERRO"].includes(m.status);
   async function acao(a: string, t?: string) {
     if (t && !(await confirmar({ titulo: t, texto: m.resumo, perigo: true }))) return;
@@ -53,6 +56,7 @@ function Detalhe({ m, pode, mudou }: { m: Row; pode: (r?: string[]) => boolean; 
     <div className="space-y-4 p-6 text-sm">
       <div><div className="flex items-center gap-2"><Badge v={m.status}>{SIT[m.status]}</Badge><span className="text-muted">{NOME[m.tipo]} nº {m.id}</span></div><h2 className="mt-2 text-lg font-semibold">{m.resumo}</h2><div className="text-muted">{m.usuario} · {fdata(m.criado_em)}{m.lancado_em ? ` · lançado ${fdata(m.lancado_em)}` : ""}</div></div>
       {m.erro && <p className="bg-rose-50 p-3 text-rose-800">{m.erro}</p>}
+      <PedidoNoDetalhe p={pedido} manual={m.tipo === "retorno" && m.status === "LANCADA" ? "Retorno se desfaz no Lieto." : undefined} mudou={mudou} />
       <table className="w-full text-[13px]"><thead className="text-left text-[12px] text-muted"><tr className="border-b border-line"><th className="py-2 pr-3">Código</th><th>Produto</th><th>Centro</th><th className="text-right">Quantidade</th></tr></thead><tbody>{m.linhas.map((x: Row, k: number) => <tr key={k} className="border-b border-line"><td className="py-2 pr-3 tabular">{x.codpro}</td><td>{x.nompro}</td><td>{x.codset ?? "—"}</td><td className={"text-right tabular " + (x.entsai === "E" ? "text-brand-700" : "text-rose-700")}>{x.entsai === "E" ? "+" : "−"}{fq(x.qtd)}</td></tr>)}</tbody></table>
       {m.obs && <p className="whitespace-pre-wrap"><b>Observação</b><br />{m.obs}</p>}
       {m.obs_fim && <p className="whitespace-pre-wrap"><b>Observação do cancelamento ou estorno</b><br />{m.obs_fim}</p>}

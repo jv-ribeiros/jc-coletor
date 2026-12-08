@@ -4,17 +4,16 @@
 // Cada apontamento tem um uid gerado no aparelho: se a rede cair e o operador repetir, não duplica.
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, CircleAlert, History, LoaderCircle, Printer, RefreshCw, ScanBarcode, Search, X } from "lucide-react";
+import { ArrowLeft, Check, CircleAlert, LoaderCircle, Printer, RefreshCw, ScanBarcode, Search, X } from "lucide-react";
 import { cx } from "@/components/ui";
 import { Observacao } from "@/components/observacao";
 import { SelectLote } from "@/components/producao";
 import { api, chave, fatorLido, fdata, fq, nomeFator, r4, sessao, type Row } from "@/lib/client";
 import { resumo } from "@/lib/paletes";
+import { Historico, NavHistorico, useRepetido } from "@/components/historico";
 
 const hoje = () => new Date().toLocaleDateString("sv-SE");
 const novoUid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-const NOME: Record<string, string> = { PENDENTE: "Pendente", LANCADA: "Lançada", ERRO: "Erro", CANCELADA: "Cancelada" };
-const COR: Record<string, string> = { PENDENTE: "bg-amber-100 text-amber-800", LANCADA: "bg-brand-100 text-brand-800", ERRO: "bg-rose-100 text-rose-700", CANCELADA: "bg-slate-200 text-slate-600" };
 
 function bip(ok: boolean) {
   try {
@@ -25,7 +24,9 @@ function bip(ok: boolean) {
 }
 
 export default function ColetorProducao() {
-  const [aba, setAba] = useState<"apontar" | "minhas">("apontar");
+  const [aba, setAba] = useState<"lancar" | "hist">("lancar"), [visto, setVisto] = useState(false);
+  const mudar = (a: "lancar" | "hist") => { setAba(a); if (a === "hist") { setVisto(true); carregarMinhas(); } };
+  const { conferir, dialogo } = useRepetido("producao", () => mudar("hist"));
   const [cat, setCat] = useState<Row[] | null>(null), [erroCat, setErroCat] = useState("");
   const [busca, setBusca] = useState(""), [prod, setProd] = useState<Row | null>(null);
   const [qtd, setQtd] = useState(""), [obs, setObs] = useState(""), [lote, setLote] = useState(""), [data, setData] = useState(hoje());
@@ -77,6 +78,7 @@ export default function ColetorProducao() {
     if (!prod || !(n > 0)) return;
     setEnviando(true); setAviso("");
     try {
+      if (!(await conferir([{ codpro: prod.codpro, nompro: prod.nompro, qtd: n, un: prod.unipro }]))) return;
       const r = await api("producao", { uid: uid.current, codpro: prod.codpro, qtd: n, lote, data, obs, dispositivo: navigator.userAgent.slice(0, 60) });
       bip(r.status === "LANCADA"); setResultado(r); setProd(null); setSim(null); carregarMinhas();
     } catch (e) { bip(false); setAviso((e as Error).message); }
@@ -92,7 +94,7 @@ export default function ColetorProducao() {
       </header>
 
       <main className="corpo !block">
-        {aba === "apontar" && <>
+        {aba === "lancar" && <>
           {resultado && (
             <div className={cx("anim-entra mb-4 rounded-2xl px-4 py-4", resultado.status === "LANCADA" ? "bg-brand-700 text-white" : "bg-amber-100 text-amber-900")}>
               <div className="flex items-center gap-2 text-[17px] font-semibold">
@@ -131,26 +133,13 @@ export default function ColetorProducao() {
           </div>
         </>}
 
-        {aba === "minhas" && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between"><span className="text-[13px] font-semibold text-muted">Meus apontamentos de hoje</span>
-              <button onClick={carregarMinhas} className="grid size-9 place-items-center rounded-lg bg-white"><RefreshCw className="size-4" /></button></div>
-            {minhas === null && <LoaderCircle className="mx-auto mt-6 size-6 animate-spin text-muted" />}
-            {minhas?.length === 0 && <p className="rounded-xl bg-white px-4 py-3 text-sm text-muted">Nenhum apontamento hoje.</p>}
-            {minhas?.map((p) => (
-              <div key={p.id} className="rounded-xl bg-white px-4 py-3">
-                <div className="flex items-start justify-between gap-2"><span className="text-[15px] font-semibold">{p.nompro}</span>
-                  <span className={cx("shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold", COR[p.status])}>{NOME[p.status]}</span></div>
-                <div className="text-[13px] text-muted">{fq(p.qtd)} {p.unipro}{p.lote ? ` · lote ${p.lote}` : ""} · {fdata(p.criado_em).slice(11)}{p.numide ? ` · Lieto nº ${p.numide}` : ""}</div>
-                {p.erro && <div className="mt-1 text-[12px] text-rose-700">{p.erro}</div>}
-                {p.status !== "CANCELADA" && <Link href={`/coletor/producao/${p.id}/paletes`} className="mt-2 flex min-h-[56px] items-center justify-center gap-2 rounded-2xl bg-[var(--sv)] text-[15px] font-semibold"><Printer className="size-4" />Folhas dos paletes</Link>}
-              </div>
-            ))}
-          </div>
-        )}
+        {/* Histórico (design/pages/historico-coletor_v2.html): de todos, no lugar do antigo "Hoje" que só mostrava os seus */}
+        {visto && <div className={cx("flex flex-col gap-3", aba !== "hist" && "hidden")}><Historico tipo="producao" ativo={aba === "hist"}
+          lancarMais={(x) => { const p = cat?.find((c) => c.codpro === x.itens[0].codpro); if (p) escolher({ ...p, fator: 1 }); else setAviso("Produto sem ficha técnica no Lieto."); setAba("lancar"); }}
+          extraFicha={(x) => !["CANCELADA", "ESTORNADA"].includes(x.status) && <Link href={`/coletor/producao/${x.id}/paletes`} className="flex min-h-[60px] items-center justify-center gap-2 rounded-2xl bg-white text-[16px] font-semibold"><Printer className="size-5" />Folhas dos paletes</Link>} /></div>}
       </main>
 
-      {aba === "apontar" && (
+      {aba === "lancar" && (
         <div className="rodape">
           <button onClick={confirmar} disabled={!prod || !(n > 0) || enviando}
             className="bt1 flex items-center justify-center gap-2">
@@ -158,13 +147,8 @@ export default function ColetorProducao() {
           </button>
         </div>
       )}
-      <nav className="grid h-[72px] shrink-0 grid-cols-2 border-t border-line bg-white">
-        {([["apontar", "Apontar", ScanBarcode], ["minhas", "Hoje", History]] as const).map(([k, nome, Ic]) => (
-          <button key={k} onClick={() => { setAba(k); if (k === "minhas") carregarMinhas(); }} className={cx("flex flex-col items-center justify-center gap-0.5 text-[12px] font-semibold", aba === k ? "text-brand-700" : "text-muted")}>
-            <Ic className="size-5" />{nome}{k === "minhas" && minhas?.some((p) => p.status !== "LANCADA" && p.status !== "CANCELADA") && <span className="absolute ml-8 -mt-6 size-2 rounded-full bg-rose-600" />}
-          </button>
-        ))}
-      </nav>
+      <NavHistorico aba={aba} mudar={mudar} nome="Apontar" marca={minhas?.some((p) => p.status !== "LANCADA" && p.status !== "CANCELADA")} />
+      {dialogo}
     </div>
   );
 }
