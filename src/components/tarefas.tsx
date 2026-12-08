@@ -7,6 +7,8 @@ import { useEffect, useState } from "react";
 import { ClipboardCheck, PackageCheck, Warehouse, X } from "lucide-react";
 import { api, ls, sessao, type Row } from "@/lib/client";
 
+// aviso com a tela apagada: só no HTTPS, com service worker e Push (Chrome do Android)
+export const avisosSuportados = () => typeof window !== "undefined" && window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 export const ICONE: Record<string, typeof ClipboardCheck> = { conferencia: ClipboardCheck, recebimento: PackageCheck, inventario: Warehouse };
 const INTERVALO = 20_000, FAIXA_MS = 8_000;
 

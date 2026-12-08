@@ -79,6 +79,12 @@ CREATE TABLE IF NOT EXISTS tarefas (id INTEGER PRIMARY KEY, tipo TEXT NOT NULL, 
   pego_em TEXT, pego_por TEXT, codfun INTEGER, fim_em TEXT, saiu_em TEXT);
 CREATE INDEX IF NOT EXISTS ix_tarefas_abertas ON tarefas (tipo, ref) WHERE fim_em IS NULL AND saiu_em IS NULL;
 CREATE INDEX IF NOT EXISTS ix_tarefas_pego ON tarefas (pego_em);
+-- Web Push (src/lib/server/avisos.ts): um aparelho inscrito por linha; cada envio registrado (entregue = o aparelho confirmou)
+CREATE TABLE IF NOT EXISTS avisos_inscricoes (id INTEGER PRIMARY KEY, codfun INTEGER, usuario TEXT, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+  tipos TEXT, repetir INTEGER NOT NULL DEFAULT 0, turno_ini TEXT, turno_fim TEXT, dispositivo TEXT, criado_em TEXT, ultimo_ok TEXT, ultimo_recebido TEXT, falha_desde TEXT, erro TEXT);
+CREATE TABLE IF NOT EXISTS avisos_envios (id INTEGER PRIMARY KEY, uid TEXT UNIQUE, inscricao_id INTEGER, usuario TEXT, tipo TEXT, tarefas TEXT, teste INTEGER NOT NULL DEFAULT 0,
+  em TEXT, status INTEGER, erro TEXT, recebido_em TEXT);
+CREATE INDEX IF NOT EXISTS ix_avisos_envios_em ON avisos_envios (em);
 CREATE TABLE IF NOT EXISTS xmls (chave TEXT PRIMARY KEY, arquivo TEXT, conteudo TEXT, numero INTEGER, serie TEXT, emissao TEXT, valor REAL, recebido_em TEXT);
 CREATE TABLE IF NOT EXISTS xml_cancelados (chave TEXT PRIMARY KEY, em TEXT);
 CREATE TABLE IF NOT EXISTS xml_depara (emitente TEXT, cprod TEXT, un TEXT, codpro TEXT, fator REAL, por TEXT, em TEXT, PRIMARY KEY (emitente, cprod, un));
@@ -127,7 +133,8 @@ const COLUNAS = ["ALTER TABLE api_pedidos ADD COLUMN nfe TEXT", "ALTER TABLE api
       "ALTER TABLE inventarios ADD COLUMN obs TEXT", "ALTER TABLE inventarios ADD COLUMN etapa_inicial TEXT", "ALTER TABLE inventarios ADD COLUMN origem_inv INTEGER",
       "ALTER TABLE inventarios ADD COLUMN motivo_cancel TEXT", "ALTER TABLE inventarios ADD COLUMN etapa_cancel TEXT", "ALTER TABLE inventarios ADD COLUMN fixa_id INTEGER", "ALTER TABLE producoes ADD COLUMN validade TEXT",
       "CREATE UNIQUE INDEX IF NOT EXISTS ux_fixa_pendente ON inventarios (fixa_id) WHERE etapa = 'PROGRAMADO' AND fixa_id IS NOT NULL", "ALTER TABLE xmls ADD COLUMN no_lieto TEXT", "ALTER TABLE impressoras ADD COLUMN modelo TEXT",
-      "ALTER TABLE itens ADD COLUMN separado REAL", "ALTER TABLE inventarios ADD COLUMN separados TEXT"];
+      "ALTER TABLE itens ADD COLUMN separado REAL", "ALTER TABLE inventarios ADD COLUMN separados TEXT",
+      "ALTER TABLE tarefas ADD COLUMN avisado_em TEXT", "ALTER TABLE tarefas ADD COLUMN reavisado_em TEXT"];
 
 const g = globalThis as unknown as { __invDb?: DatabaseSync; __invSchema?: string };
 export function db(): DatabaseSync {

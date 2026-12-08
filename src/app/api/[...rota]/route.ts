@@ -24,6 +24,7 @@ import * as IM from "@/lib/server/impressao";
 import * as IN from "@/lib/server/integracao";
 import * as T from "@/lib/server/tarefas";
 import * as PR from "@/lib/server/produtividade";
+import * as AV from "@/lib/server/avisos";
 import { Erro } from "@/lib/server/comum";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +35,7 @@ type Ctx = { p: string[]; q: URLSearchParams; body: Row; usuario: S.Usuario | nu
 type Handler = (c: Ctx) => unknown;
 
 const ATIVAS = "('CONTAGEM','RECONTAGEM','AUDITORIA')";
-const PUBLICAS = new Set(["POST sessao/entrar", "GET info"]);
+const PUBLICAS = new Set(["POST sessao/entrar", "GET info", "GET avisos/recebido/:uid"]); // recebido: o sw.js confirma o aviso (sem sessão; o uid é aleatório)
 const ehAdmin = PM.ehAdmin;
 const exigirAdmin = (u: S.Usuario | null) => { if (!ehAdmin(u)) throw new Erro("Somente administradores (config.admins) podem fazer isso.", 403); };
 const rotas: [string, string, Handler][] = [
@@ -205,6 +206,15 @@ const rotas: [string, string, Handler][] = [
   ["GET", "tarefas/resumo", ({ usuario }) => T.resumo(usuario!)],
   ["GET", "produtividade", ({ q }) => PR.painel(q)],
   ["GET", "produtividade/pessoa", ({ q }) => PR.pessoa(q)],
+  // aviso com a tela apagada (Web Push)
+  ["GET", "avisos/chave", () => AV.chave()],
+  ["GET", "avisos/minha", ({ q, usuario }) => AV.minha(q.get("endpoint") || "", usuario!)],
+  ["POST", "avisos/inscrever", ({ body, usuario }) => AV.inscrever(body, usuario!)],
+  ["POST", "avisos/desligar", ({ body }) => AV.desligar(String(body.endpoint || ""))],
+  ["POST", "avisos/teste", ({ body, usuario }) => AV.testeMeu(String(body.endpoint || ""), usuario!)],
+  ["GET", "avisos/recebido/:uid", ({ p }) => AV.recebido(p[0])],
+  ["GET", "avisos/aparelhos", ({ q }) => AV.aparelhos(q)],
+  ["POST", "avisos/:id/teste", ({ p }) => AV.testeGestao(Number(p[0]))],
   ["GET", "auditoria", ({ q }) => AC.listar(q)],
   ["GET", "auditoria/limpeza/limite", ({ usuario }) => { exigirAdmin(usuario); return LP.limites(); }],
   ["GET", "auditoria/limpeza/previa", ({ q, usuario }) => { exigirAdmin(usuario); return LP.previa(q.get("antes")); }],

@@ -3,6 +3,7 @@
 // concluir, das próprias rotinas: conferências, recebimentos e leituras do inventário). Comparar pessoas só dentro do mesmo tipo.
 import { db } from "./db";
 import { TIPOS, nomeTipo, type Tipo } from "./tarefas";
+import * as AV from "./avisos";
 import { agora } from "./comum";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -77,11 +78,14 @@ export function painel(q: URLSearchParams) {
     if (f.semDiv != null) { p.avaliadas++; if (!f.semDiv) p.comDiv++; }
     pes.set(f.usuario, p);
   }
+  // reação ao aviso: do aviso no aparelho da pessoa até ela pegar a tarefa avisada
+  const reacaoDe = new Map<string, number[]>();
+  for (const x of AV.reacoes(de, ate)) if (!tipoSel || x.tipo === tipoSel) reacaoDe.set(x.usuario, [...(reacaoDe.get(x.usuario) || []), x.min]);
   const esperaDe = new Map<string, number[]>();
   for (const e of es) if (e.pego_por && (!tipoSel || e.tipo === tipoSel)) esperaDe.set(e.pego_por, [...(esperaDe.get(e.pego_por) || []), e.min]);
   const pessoas = [...pes.values()].map((p) => ({ usuario: p.usuario, tarefas: p.tarefas, conferencia: p.conferencia, recebimento: p.recebimento, inventario: p.inventario, itens: p.itens,
     tempoMedio: p.tarefas ? Math.round(p.min / p.tarefas) : null, itensHora: p.min > 0 ? Math.round(p.itens / (p.min / 60)) : null,
-    semDivergencia: p.avaliadas ? Math.round(((p.avaliadas - p.comDiv) / p.avaliadas) * 100) : null, esperaPegou: media(esperaDe.get(p.usuario) || []) })).sort((a, b) => b.tarefas - a.tarefas || a.usuario.localeCompare(b.usuario));
+    semDivergencia: p.avaliadas ? Math.round(((p.avaliadas - p.comDiv) / p.avaliadas) * 100) : null, esperaPegou: media(esperaDe.get(p.usuario) || []), reacao: media(reacaoDe.get(p.usuario) || []) })).sort((a, b) => b.tarefas - a.tarefas || a.usuario.localeCompare(b.usuario));
 
   // TIPOS: espera e tempo para fazer de cada tipo; a fila por hora do dia (para o tipo escolhido)
   const tipos = TIPOS.map((t) => {
@@ -94,11 +98,13 @@ export function painel(q: URLSearchParams) {
     .map((x) => ({ hora: x.hora, n: x.n, espera: Math.round(x.espera || 0), alta: (x.espera || 0) > ESPERA_ALTA }));
 
   // NÚMEROS do topo
+  const av = AV.aparelhos(q);
   const naFila = fila.reduce((s, x) => s + x.n, 0), esperaMedia = media(es.map((x) => x.min)), tempoMedio = media(fe.map((x) => minutos(x.ini, x.fim)));
   return {
     de, ate, tipo: tipoSel, paradaMin: PARADA_MIN, esperaAlta: ESPERA_ALTA, tipoHora: tHora, nomeTipoHora: nomeTipo(tHora),
     numeros: { naFila, filaPorTipo: fila.map((x) => ({ nome: x.nome, n: x.n })), esperaMedia, esperaMaior: es.length ? Math.round(Math.max(...es.map((x) => x.min))) : null,
-      feitas: fe.length, feitasPorTipo: TIPOS.map((t) => ({ nome: t.nome, n: fe.filter((x) => x.tipo === t.id).length })), tempoMedio },
+      feitas: fe.length, feitasPorTipo: TIPOS.map((t) => ({ nome: t.nome, n: fe.filter((x) => x.tipo === t.id).length })), tempoMedio,
+      avisos: { aparelhos: av.aparelhos.length, enviados: av.enviados, recebidos: av.recebidos, falhando: av.falhando } },
     fila, com, pessoas, tipos, porHora,
   };
 }

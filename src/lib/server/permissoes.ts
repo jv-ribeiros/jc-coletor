@@ -41,6 +41,7 @@ const FIXAS: Record<string, string[][]> = {
   "GET recebimento": [["recebimento_gestao"]], "GET recebimento/:id/gestao": [["recebimento_gestao"]], "GET recebimento/:id/notas": [["recebimento_gestao"]], "POST recebimento/:id/nota": [["recebimento_gestao"]], "POST recebimento/:id/nota/remover": [["recebimento_gestao"]],
   "POST recebimento/:id/encerrar": [["recebimento_gestao"]], "POST recebimento/:id/recontar": [["recebimento_gestao"]], "POST recebimento/:id/cancelar": [["recebimento_gestao"]], "GET sistema/recebimento": [], "GET sistema/impressoras": [],
   "GET tarefas/resumo": [], "GET produtividade": [["produtividade"]], "GET produtividade/pessoa": [["produtividade"]],
+  "GET avisos/chave": [], "GET avisos/minha": [], "POST avisos/inscrever": [], "POST avisos/desligar": [], "POST avisos/teste": [], "GET avisos/recebido/:uid": [], "GET avisos/aparelhos": [["produtividade"]], "POST avisos/:id/teste": [["produtividade"]],
 };
 function exigidas(metodo: string, padrao: string, args: string[]): string[][] {
   const k = `${metodo} ${padrao}`;
@@ -66,7 +67,7 @@ function exigidas(metodo: string, padrao: string, args: string[]): string[][] {
 }
 
 // Rotas usadas pelo COLETOR. Todo o resto é da gestão e exige também "gestao" (além da rotina). Rota nova nasce fechada.
-const COLETOR = new Set([...LIVRES, "GET tarefas/resumo", "POST inventarios/avulso", "GET inventarios/programados", "GET inventarios/:id/contar-programado", "POST inventarios/:id/comecar", "GET inventarios/avulso/empresa", "GET inventarios/:id/fechamento", "POST inventarios/:id/avancar", "GET inventarios/:id/catalogo", "GET inventarios/:id/pendentes", "POST inventarios/:id/leituras", "GET inventarios/:id/leituras", "POST leituras/:uid/cancelar",
+const COLETOR = new Set([...LIVRES, "GET tarefas/resumo", "GET avisos/chave", "GET avisos/minha", "POST avisos/inscrever", "POST avisos/desligar", "POST avisos/teste", "GET avisos/recebido/:uid", "POST inventarios/avulso", "GET inventarios/programados", "GET inventarios/:id/contar-programado", "POST inventarios/:id/comecar", "GET inventarios/avulso/empresa", "GET inventarios/:id/fechamento", "POST inventarios/:id/avancar", "GET inventarios/:id/catalogo", "GET inventarios/:id/pendentes", "POST inventarios/:id/leituras", "GET inventarios/:id/leituras", "POST leituras/:uid/cancelar",
   "GET producao/catalogo", "GET producao/lotes", "GET producao/simular", "GET producao/minhas", "GET producao/:id/paletes", "POST producao/:id/paletes", "POST producao", "POST transferencia", "POST transformacao", "GET transformacao/opcoes", "POST kit", "GET perda/motivos", "POST perda",
   "GET cadastro", "GET cadastro/:cod", "POST cadastro/:cod", "POST cadastro/:cod/barras", "POST cadastro/:cod/barras/alterar", "POST cadastro/:cod/barras/remover", "POST cadastro/:cod/palete",
   "GET receita/:cod", "GET receita/:cod/obs", "POST receita/:cod", "POST receita/:cod/remover", "GET retorno/opcoes", "GET retorno/origem/:tipo/:n", "POST retorno",

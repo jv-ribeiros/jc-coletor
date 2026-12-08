@@ -2,13 +2,13 @@
 // Coletor: tarefas primeiro. O que a pessoa deixou aberto, depois o que espera, depois as rotinas.
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRightLeft, Check, ChevronRight, Factory, LogOut, Settings, PackageOpen, PackageX, ClipboardCheck, PackageCheck, Printer, ShieldAlert, Tags, Undo2, Shuffle, Warehouse } from "lucide-react";
+import { ArrowRightLeft, Bell, BellRing, Check, ChevronRight, Factory, LogOut, Settings, PackageOpen, PackageX, ClipboardCheck, PackageCheck, Printer, ShieldAlert, Tags, Undo2, Shuffle, Warehouse } from "lucide-react";
 import { sair } from "@/components/acesso";
 import { Cabecalho } from "@/components/coletor";
 import { useConformidade, usePode } from "@/components/topo";
 import { NOME_ETAPA, fq, ls, sessao, type Row } from "@/lib/client";
 import { semRede, useCarga, useEspera } from "@/lib/carga";
-import { ICONE, lerTarefas, marcarVisto, novasDe, useTarefas } from "@/components/tarefas";
+import { ICONE, avisosSuportados, lerTarefas, marcarVisto, novasDe, useTarefas } from "@/components/tarefas";
 
 const MODULOS = [
   { href: "/coletor/conferencia", icone: ClipboardCheck, nome: "Conferência", rotina: "conferencia" },
@@ -38,7 +38,9 @@ const SUB: Record<string, (x: Row) => string> = {
 export default function ColetorInicio() {
   const u = sessao.usuario(), conf = useConformidade(), pode = usePode(), liberados = MODULOS.filter((m) => pode("rotinas" in m ? m.rotinas : [m.rotina]));
   const cf = pode(["conferencia"]), rb = pode(["recebimento"]), iv = pode(["inventario"]);
-  const [invId, setInvId] = useState<number | null>(null), [dia, setDia] = useState("");
+  const [invId, setInvId] = useState<number | null>(null), [dia, setDia] = useState(""), [convite, setConvite] = useState(false);
+  // 1ª vez no endereço HTTPS: convida a ligar o aviso com a tela apagada (some depois de ligar ou de "Agora não")
+  useEffect(() => { setConvite(avisosSuportados() && Notification.permission === "default" && !ls.get("avisos.dispensado", false)); }, []);
   useEffect(() => { setInvId(ls.get<number | null>("invId", null)); const d = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }); setDia(d[0].toUpperCase() + d.slice(1)); }, []);
   const minhas = useCarga<Row[]>(cf ? "conferencia/minhas" : null), info = useCarga<Row>(iv && invId ? "info" : null), minhasR = useCarga<Row[]>(rb ? "recebimento/minhas" : null);
   const tf = useTarefas(), tfPronto = !!tf.d || !!tf.erro;
@@ -52,7 +54,7 @@ export default function ColetorInicio() {
   return (
     <div className="tela">
       {todas && cargas.some((x) => x.ocupado) && <div className="fino" />}
-      <Cabecalho titulo={u?.nome || "Coletor"} sub={dia} dir={<><Link href="/coletor/ajustes" className="ic" title="Ajustes" aria-label="Ajustes"><Settings /></Link><button className="ic" onClick={sair} title="Sair" aria-label="Sair"><LogOut /></button></>} />
+      <Cabecalho titulo={u?.nome || "Coletor"} sub={dia} dir={<>{(cf || rb || iv) && <Link href="/coletor/avisos" className="ic" title="Avisos" aria-label="Avisos"><Bell /></Link>}<Link href="/coletor/ajustes" className="ic" title="Ajustes" aria-label="Ajustes"><Settings /></Link><button className="ic" onClick={sair} title="Sair" aria-label="Sair"><LogOut /></button></>} />
       <main className="corpo">
         {vagaHeroi && (heroiPronto ? (c ? <Link href={`/coletor/conferencia?id=${c.id}`} className="heroi"><small>Você parou aqui</small><b>{c.pedido ? `Pedido ${c.pedido}` : `Romaneio ${c.romaneio}`}</b><small>{c.cliente}</small><div className="barra"><i style={{ width: `${c.total ? (c.feito / c.total) * 100 : 0}%` }} /></div><span className="esp" /><div className="ir">Continuar<span className="tabular">{fq(c.feito)} / {fq(c.total)}</span></div></Link>
             : rc ? <Link href={`/coletor/recebimento?id=${rc.id}`} className="heroi"><small>Você parou aqui</small><b>Pedido {fq(rc.pedido)}</b><small>{rc.fornecedor} · {rc.recontagem ? "Recontagem" : "Recebimento"}</small><div className="barra"><i style={{ width: `${rc.total ? (rc.feito / rc.total) * 100 : 0}%` }} /></div><span className="esp" /><div className="ir">Continuar<span className="tabular">{rc.feito} / {rc.total}</span></div></Link>
@@ -61,6 +63,7 @@ export default function ColetorInicio() {
           : erro ? <div className="aviso-e vaga-heroi"><div><b className="block text-[19px]">{semRede(erro) ? "Sem conexão com o servidor" : "Não foi possível carregar"}</b>{semRede(erro) ? "O que você já contou está guardado neste aparelho e vai quando a rede voltar." : erro}</div><button className="bt2 mt-3 w-full !bg-white" onClick={ler}>Tentar de novo</button></div>
           : esp.lento ? <div className="aviso-a vaga-heroi"><div><b className="block text-[19px]">O servidor está demorando</b>Continua tentando. As rotinas funcionam normalmente.</div><button className="bt2 mt-3 w-full !bg-white" onClick={ler}>Tentar de novo</button></div>
           : <span className={`${sk} vaga-heroi`} />)}
+        {convite && (cf || rb || iv) && <Link href="/coletor/avisos" className="linha novo"><span className="icl"><BellRing /></span><div><b>Ligar avisos deste coletor</b><small>Tarefa nova chega mesmo com a tela apagada.</small></div><ChevronRight /></Link>}
         {(cf || rb || iv) && <>
           <div className="secao flex justify-between"><span>Para fazer</span>{comTarefa && comTarefa.length > 0 && <span className="tabular">{comTarefa.reduce((n, t) => n + t.n, 0)}</span>}</div>
           {mostrar && comTarefa ? (comTarefa.length

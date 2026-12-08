@@ -22,7 +22,9 @@ export async function register() {
   setInterval(() => integ.sincronizar().catch((e) => console.error("[INTEGRACAO]", e)), 60_000).unref?.();
   // fila livre de tarefas: descobre o que entrou e o que foi pego ou concluído (a 1ª passada logo ao subir)
   const tarefas = await import("@/lib/server/tarefas");
-  const vigiar = () => tarefas.vigiar().catch((e) => console.error("[TAREFAS]", e));
+  // depois de cada passada, o aviso com a tela apagada (Web Push) do que é novo e do que espera há 30 min
+  const avisos = await import("@/lib/server/avisos");
+  const vigiar = () => tarefas.vigiar().catch((e) => console.error("[TAREFAS]", e)).then(() => avisos.avisarPendentes()).catch((e) => console.error("[AVISOS]", e));
   setTimeout(vigiar, 5_000); setInterval(vigiar, 30_000).unref?.();
   // reconfere a cada 10 minutos (alguém pode atualizar o Lieto com o sistema no ar)
   setInterval(() => ddl.verificar().catch(() => {}), 10 * 60_000).unref?.();

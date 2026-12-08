@@ -1,12 +1,12 @@
 "use client";
 // Produtividade (design/pages/produtividade_v1.html, aprovado em 07/12/2026). Fila livre se mede pela espera até alguém pegar
-// e pelo tempo para fazer. Abas Agora (sempre agora), Pessoas e Tipos (do período). A aba Avisos entra com o Web Push.
+// e pelo tempo para fazer. Abas Agora (sempre agora), Pessoas e Tipos (do período) e Avisos (os coletores com aviso ligado).
 import { useCallback, useEffect, useState } from "react";
 import { Topo } from "@/components/topo";
-import { Abas, Badge, Card, Carregando, Gaveta, cx, inputCls, usePaginacao } from "@/components/ui";
+import { Abas, Badge, Button, Card, Carregando, Gaveta, cx, inputCls, usePaginacao, useToast } from "@/components/ui";
 import { api, fdata, fq, type Row } from "@/lib/client";
 
-type Aba = "agora" | "pessoas" | "tipos";
+type Aba = "agora" | "pessoas" | "tipos" | "avisos";
 const pad = (n: number) => String(n).padStart(2, "0");
 const diaDe = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const menos = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return diaDe(d); };
@@ -35,23 +35,25 @@ export default function Pagina() {
         </div></div>
       {erro && <p className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">Não foi possível carregar: {erro}. <button className="font-medium underline" onClick={ler}>Tentar de novo</button></p>}
 
-      <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-        {!n ? Array.from({ length: 4 }, (_, i) => <div key={i} className="h-[92px] animate-pulse rounded-2xl border border-line bg-white" />) : <>
+      <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-5">
+        {!n ? Array.from({ length: 5 }, (_, i) => <div key={i} className="h-[92px] animate-pulse rounded-2xl border border-line bg-white" />) : <>
           <Num t="Na fila agora" v={n.naFila} s={n.filaPorTipo.filter((x: Row) => x.n).map((x: Row) => `${x.n} ${x.nome.toLowerCase()}`).join(" · ") || "nada esperando"} ir={() => setAba("agora")} />
           <Num t="Espera até alguém pegar" v={fmin(n.esperaMedia)} s={n.esperaMedia == null ? "nada pego no período" : `média do período · maior ${fmin(n.esperaMaior)}`} alerta={(n.esperaMedia ?? 0) > r!.esperaAlta} ir={() => setAba("tipos")} />
           <Num t="Tarefas feitas" v={n.feitas} s={n.feitasPorTipo.filter((x: Row) => x.n).map((x: Row) => `${x.n} ${x.nome.toLowerCase()}`).join(" · ") || "nenhuma no período"} ir={() => setAba("pessoas")} />
           <Num t="Tempo médio para fazer" v={fmin(n.tempoMedio)} s="de pegar até concluir" ir={() => setAba("tipos")} />
+          <Num t="Avisos entregues" v={n.avisos.enviados ? `${Math.round((n.avisos.recebidos / n.avisos.enviados) * 100)}%` : "—"} s={!n.avisos.aparelhos ? "nenhum coletor com aviso ligado" : n.avisos.enviados ? `${n.avisos.recebidos} de ${n.avisos.enviados}${n.avisos.falhando ? ` · ${n.avisos.falhando} coletor(es) falhando` : ""}` : `${n.avisos.aparelhos} coletor(es) · nada enviado no período`} alerta={n.avisos.falhando > 0} ir={() => setAba("avisos")} />
         </>}
       </div>
 
-      <Abas className="mt-6" ativa={aba} mudar={setAba} abas={[{ k: "agora", n: "Agora", cont: n?.naFila }, { k: "pessoas", n: "Pessoas" }, { k: "tipos", n: "Tipos" }]} />
+      <Abas className="mt-6" ativa={aba} mudar={setAba} abas={[{ k: "agora", n: "Agora", cont: n?.naFila }, { k: "pessoas", n: "Pessoas" }, { k: "tipos", n: "Tipos" }, { k: "avisos", n: "Avisos", cont: n?.avisos.falhando, alerta: true }]} />
       <Card className="rounded-t-none border-t-0">
         {!r ? <div className="p-6"><Carregando /></div>
           : aba === "agora" ? <Agora r={r} />
           : aba === "pessoas" ? <Pessoas l={r.pessoas} tipo={tipo} setTipo={setTipo} abrir={setQuem} />
-          : <Tipos r={r} tipo={tipo} setTipo={setTipo} />}
+          : aba === "tipos" ? <Tipos r={r} tipo={tipo} setTipo={setTipo} />
+          : <Avisos de={de} ate={ate} />}
       </Card>
-      {aba === "pessoas" && r && <p className="mt-3 text-[12.5px] text-muted"><b>Tempo médio</b>: de pegar até concluir. <b>Itens por hora</b>: itens ÷ tempo dentro das tarefas (não conta o tempo entre uma e outra). <b>Espera das que pegou</b>: quanto as tarefas que a pessoa pegou estavam esperando na fila. Inventário conta, por pessoa e dia, do primeiro ao último bipe.</p>}
+      {aba === "pessoas" && r && <p className="mt-3 text-[12.5px] text-muted"><b>Tempo médio</b>: de pegar até concluir. <b>Itens por hora</b>: itens ÷ tempo dentro das tarefas (não conta o tempo entre uma e outra). <b>Espera das que pegou</b>: quanto as tarefas que a pessoa pegou estavam esperando na fila. <b>Reação ao aviso</b>: do aviso chegar no coletor da pessoa até ela pegar a tarefa avisada ("—": sem aviso ligado ou nenhuma tarefa avisada). Inventário conta, por pessoa e dia, do primeiro ao último bipe.</p>}
       <Gaveta aberto={!!quem} onClose={() => setQuem(null)}>{quem && <DiaPessoa key={quem} usuario={quem} de={de} ate={ate} />}</Gaveta>
     </main></>
   );
@@ -108,11 +110,11 @@ function Pessoas({ l, tipo, setTipo, abrir }: { l: Row[]; tipo: string; setTipo:
       <select className={inputCls + " !w-auto"} value={tipo} onChange={(e) => setTipo(e.target.value)}>{TIPOS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
       <span className="text-[12.5px] text-muted">Compare pessoas dentro do mesmo tipo: um pedido de 3 itens não é um de 40.</span></div>
     {!l.length ? <p className="p-10 text-center text-sm text-muted">Nenhuma tarefa concluída no período.</p> : <>
-      <div className="scroll-fino overflow-x-auto"><table className="w-full text-[13px]"><thead className="text-left text-[12px] text-muted"><tr className="border-b border-line">{["Pessoa", "Tarefas", "Conferências", "Compras", "Inventários", "Itens", "Tempo médio", "Itens por hora", "Sem divergência", "Espera das que pegou"].map((h, i) => <th key={h} className={th + (i ? " text-right" : "")}>{h}</th>)}</tr></thead>
+      <div className="scroll-fino overflow-x-auto"><table className="w-full text-[13px]"><thead className="text-left text-[12px] text-muted"><tr className="border-b border-line">{["Pessoa", "Tarefas", "Conferências", "Compras", "Inventários", "Itens", "Tempo médio", "Itens por hora", "Sem divergência", "Espera das que pegou", "Reação ao aviso"].map((h, i) => <th key={h} className={th + (i ? " text-right" : "")}>{h}</th>)}</tr></thead>
         <tbody>{itens.map((x) => (
           <tr key={x.usuario} onClick={() => abrir(x.usuario)} className="cursor-pointer border-b border-line last:border-0 hover:bg-slate-50">
             <td className={td + " font-semibold text-brand-700"}>{x.usuario}</td><td className={tdn}>{x.tarefas}</td><td className={tdn}>{x.conferencia}</td><td className={tdn}>{x.recebimento}</td><td className={tdn}>{x.inventario}</td>
-            <td className={tdn}>{fq(x.itens)}</td><td className={tdn}>{fmin(x.tempoMedio)}</td><td className={tdn}>{x.itensHora ?? "—"}</td><td className={tdn}>{x.semDivergencia == null ? "—" : `${x.semDivergencia}%`}</td><td className={tdn}>{fmin(x.esperaPegou)}</td>
+            <td className={tdn}>{fq(x.itens)}</td><td className={tdn}>{fmin(x.tempoMedio)}</td><td className={tdn}>{x.itensHora ?? "—"}</td><td className={tdn}>{x.semDivergencia == null ? "—" : `${x.semDivergencia}%`}</td><td className={tdn}>{fmin(x.esperaPegou)}</td><td className={tdn}>{fmin(x.reacao)}</td>
           </tr>))}</tbody></table></div>
       <div className="px-4">{controles}</div></>}
   </>);
@@ -173,4 +175,35 @@ function DiaPessoa({ usuario, de, ate }: { usuario: string; de: string; ate: str
       </>}
     </div>
   );
+}
+
+// Coletores com aviso ligado: é aqui que se descobre "o coletor do DIEGO não recebe"
+function Avisos({ de, ate }: { de: string; ate: string }) {
+  const [d, setD] = useState<Row | null>(null), [erro, setErro] = useState(""), [oc, setOc] = useState<number | null>(null), toast = useToast();
+  const ler = useCallback(() => { api<Row>(`avisos/aparelhos?de=${de}&ate=${ate}`).then((x) => { setD(x); setErro(""); }).catch((e) => setErro(e.message)); }, [de, ate]);
+  useEffect(() => { ler(); }, [ler]);
+  const { itens, controles } = usePaginacao((d?.aparelhos as Row[]) || [], 25);
+  async function teste(id: number) {
+    setOc(id);
+    try { const r = await api<Row>(`avisos/${id}/teste`, {}); toast(r.ok ? "Aviso de teste enviado." : `O serviço de avisos recusou (${r.status}): ${r.erro || "sem detalhe"}`, r.ok ? undefined : "erro"); ler(); }
+    catch (e) { toast((e as Error).message, "erro"); } finally { setOc(null); }
+  }
+  if (erro) return <p className="p-6 text-sm text-rose-700">{erro}</p>;
+  if (!d) return <div className="p-6"><Carregando /></div>;
+  return (<>
+    <div className="border-b border-line px-4 py-3.5"><h2 className="text-[15px] font-semibold">Coletores com aviso</h2><p className="text-[12.5px] text-muted">O aviso com a tela apagada passa pelo serviço do Google: o servidor e o coletor precisam de internet. Entregue = o coletor confirmou que recebeu.</p></div>
+    {!itens.length ? <p className="p-10 text-center text-sm text-muted">Nenhum coletor com aviso ligado. No coletor (endereço HTTPS), toque no sino e em <b>Ligar avisos</b>.</p> : <>
+      <div className="scroll-fino overflow-x-auto"><table className="w-full text-[13px]"><thead className="text-left text-[12px] text-muted"><tr className="border-b border-line">{["Pessoa", "Aparelho", "Avisa de", "Último aviso entregue", "Entregues (período)", "Situação", ""].map((h, i) => <th key={i} className={th + (i === 4 ? " text-right" : "")}>{h}</th>)}</tr></thead>
+        <tbody>{itens.map((x) => (
+          <tr key={x.id} className={cx("border-b border-line last:border-0", x.falhaDesde && "bg-amber-50/60")}>
+            <td className={td + " font-semibold"}>{x.usuario}</td><td className={td}>{x.dispositivo || "—"}</td>
+            <td className={td}>{x.tipos.join(" · ") || "—"}{x.repetir && <span className="text-muted"> · repete em 30 min</span>}{x.turno && <span className="text-muted"> · {x.turno}</span>}</td>
+            <td className={td + " tabular"}>{x.ultimoRecebido ? fdata(x.ultimoRecebido) : <span className="text-muted">nenhum</span>}</td>
+            <td className={tdn}>{x.enviados ? `${x.recebidos} de ${x.enviados}` : "—"}</td>
+            <td className={td}>{x.falhaDesde ? <span title={x.erro || ""}><Badge v="ERRO">Falhando desde {fdata(x.falhaDesde)}</Badge></span> : x.ultimoRecebido ? <Badge v="LANCADA">Recebendo</Badge> : <Badge v="PENDENTE">Sem aviso recebido ainda</Badge>}</td>
+            <td className={td}><Button size="sm" variant="ghost" loading={oc === x.id} onClick={() => teste(x.id)}>Mandar teste</Button></td>
+          </tr>))}</tbody></table></div>
+      <div className="px-4">{controles}</div></>}
+    <p className="px-4 pb-4 text-[12px] text-muted">&quot;Falhando&quot;: o Google respondeu que o aparelho não existe mais (app reinstalado, dados apagados) ou o servidor está sem internet. A pessoa liga os avisos de novo no coletor. Depois de 7 dias falhando, o aparelho sai da lista.</p>
+  </>);
 }
