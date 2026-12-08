@@ -4,7 +4,23 @@
 # SEM DOMINIO: autoridade propria; o certificado tem que ser instalado em cada coletor.
 param([string]$Ip, [string]$Cliente, [string]$Dominio = 'coletor.portaljc.com.br', [string]$Zona = 'portaljc.com.br', [switch]$SemDominio, [switch]$SemPausa)
 $ErrorActionPreference = 'Stop'
+# Abre https://nome em 127.0.0.1 (sem curl e sem DNS) e devolve o codigo HTTP e o erro do certificado (None = valido)
+function Test-HttpsLocal([string]$nome, [int]$porta) {
+  $tcp = New-Object Net.Sockets.TcpClient
+  try {
+    $tcp.Connect('127.0.0.1', $porta); $tcp.ReceiveTimeout = 5000; $tcp.SendTimeout = 5000
+    $script:erroSsl = 'None'
+    $cb = [Net.Security.RemoteCertificateValidationCallback] { param($s, $c, $ch, $e) $script:erroSsl = "$e"; $true }
+    $ssl = New-Object Net.Security.SslStream($tcp.GetStream(), $false, $cb)
+    $ssl.AuthenticateAsClient($nome, $null, [Security.Authentication.SslProtocols]::Tls12, $false)
+    $b = [Text.Encoding]::ASCII.GetBytes("GET /api/info HTTP/1.1`r`nHost: $nome`r`nConnection: close`r`n`r`n"); $ssl.Write($b, 0, $b.Length); $ssl.Flush()
+    $linha = (New-Object IO.StreamReader($ssl)).ReadLine()
+    return @{ Status = ($linha -split ' ')[1]; Erro = $script:erroSsl }
+  } finally { $tcp.Close() }
+}
 try {
+  # Windows antigo ainda oferece TLS 1.0 primeiro: GitHub, Caddy e Cloudflare so aceitam 1.2
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   $adm = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
   if (-not $adm) { throw 'Abra pelo instalar-https.bat e aceite a permissao de administrador.' }
   $caddy = Join-Path $PSScriptRoot 'caddy.exe'
@@ -52,13 +68,12 @@ try {
     if (-not (& $temCf $caddy)) {
       Write-Host 'Baixando o Caddy com o modulo do Cloudflare (uma vez so; pode levar alguns minutos)...'
       $novo = Join-Path $PSScriptRoot 'caddy-novo.exe'; $baixou = $false
-      $fontes = @('https://github.com/jv-ribeiros/jc-coletor/releases/download/caddy-cloudflare/caddy.exe',
-        'https://caddyserver.com/api/download?os=windows&arch=amd64&p=github.com/caddy-dns/cloudflare')
+      $fontes = @('https://caddyserver.com/api/download?os=windows&arch=amd64&p=github.com/caddy-dns/cloudflare')
       foreach ($u in $fontes) {
         for ($t = 0; $t -lt 3 -and -not $baixou; $t++) {
           Remove-Item $novo -Force -ErrorAction SilentlyContinue
-          $ErrorActionPreference = 'Continue'; & curl.exe -fsSL --connect-timeout 30 --max-time 1800 -o $novo $u 2>$null; $ErrorActionPreference = 'Stop'
-          if ($LASTEXITCODE -eq 0 -and (Test-Path $novo) -and (& $temCf $novo)) { $baixou = $true }
+          # WebClient: existe em qualquer Windows (o curl.exe so vem no Windows 10 / Server 2019 em diante)
+          try { (New-Object Net.WebClient).DownloadFile($u, $novo); if (& $temCf $novo) { $baixou = $true } } catch { $m = "$($_.Exception.InnerException.Message) $($_.Exception.Message)"; if ($m -match '404') { break }; Write-Host "  tentativa $($t + 1): $m" }
         }
         if ($baixou) { break }
       }
@@ -81,7 +96,6 @@ try {
     $host_ = "$Cliente.$Dominio"
 
     # registro no DNS: nome -> IP interno, sem a nuvem laranja (o Cloudflare nao alcanca IP interno)
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $h = @{ Authorization = "Bearer $token" }; $api = 'https://api.cloudflare.com/client/v4'
     try { $z = Invoke-RestMethod -Headers $h -Uri "$api/zones?name=$Zona" } catch { throw "O Cloudflare recusou a chave ($($_.Exception.Message)). Confira o token: modelo 'Edit zone DNS', zona $Zona." }
     if (-not $z.result.Count) { throw "A chave nao enxerga a zona $Zona. No token, em Zone Resources, escolha $Zona." }
@@ -183,12 +197,10 @@ http://$Ip$hp {
     $ok = $false
     for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
       Start-Sleep 3
-      # pergunta a este proprio servidor pelo nome novo, sem depender do DNS da rede (curl do Windows confere o certificado)
-      $ErrorActionPreference = 'Continue'
-      $ultimo = & curl.exe -s -o NUL -w '%{http_code}' --max-time 5 --resolve "${host_}:${ps}:127.0.0.1" "$us/api/info" 2>&1 | Out-String
-      $ErrorActionPreference = 'Stop'
-      if ($LASTEXITCODE -eq 0 -and $ultimo.Trim() -eq '200') { $ok = $true } else { $ultimo = "curl $LASTEXITCODE $($ultimo.Trim())" }
+      # pergunta a este proprio servidor pelo nome novo, sem depender do DNS da rede: conecta em 127.0.0.1 e apresenta o nome
+      try { $res = Test-HttpsLocal $host_ $ps; if ($res.Status -eq '200') { $ok = $true; $sslErro = $res.Erro } else { $ultimo = "resposta $($res.Status)" } } catch { $ultimo = "$($_.Exception.InnerException.Message) $($_.Exception.Message)" }
     }
+    if ($ok -and $sslErro -ne 'None') { Write-Warning "O certificado saiu, mas este Windows nao confia nele ($sslErro): faltam as raizes atualizadas no servidor. Os coletores Android confiam; confira abrindo no coletor." }
     if (-not $ok) { throw "O certificado ainda nao saiu ($ultimo). Veja $d/caddy.log. Se for so demora, abra $us/coletor daqui a pouco." }
     # o roteador pode recusar nome publico apontando para IP interno ("DNS rebinding"): os coletores nao achariam o servidor
     try { $r = @(Resolve-DnsName $host_ -Type A -ErrorAction Stop | Where-Object { $_.IPAddress }) } catch { $r = @() }
