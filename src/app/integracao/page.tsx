@@ -1,11 +1,14 @@
 "use client";
 // Gestão: pedidos que chegaram pela API (/api/v1), vínculos dos códigos do parceiro com o Lieto e as API keys (uma por vendedor).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Copy } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Copy, X } from "lucide-react";
 import { BuscaProduto } from "@/components/movimentos";
 import { Topo, usePode } from "@/components/topo";
-import { Abas, Badge, Button, Card, Field, Gaveta, inputCls, Modal, useConfirm, usePaginacao, useToast } from "@/components/ui";
-import { api, fdata, frs, type Row } from "@/lib/client";
+import { Abas, Badge, Button, Card, cx, Field, inputCls, Modal, Stat, useConfirm, usePaginacao, useToast } from "@/components/ui";
+import { api, fdata, fpct, fq, frs, type Row } from "@/lib/client";
+
+const frs5 = (n: unknown) => (n == null ? "—" : Number(n).toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2, maximumFractionDigits: 4 }));
 
 const SIT: Record<string, string> = { RECEBIDO: "Aguardando vínculo", LANCADO: "No Lieto", FATURADO: "Faturado", CANCELADO: "Cancelado" };
 const COR: Record<string, string> = { RECEBIDO: "PENDENTE", LANCADO: "ABERTO", FATURADO: "OK", CANCELADO: "CANCELADA" };
@@ -50,66 +53,122 @@ function Pedidos() {
           </tr>))}</tbody>
       </table></div>
       {!f.length && <p className="p-8 text-center text-sm text-muted">Nenhum pedido{st ? ` ${SIT[st].toLowerCase()}` : ""}.</p>}<div className="px-4">{controles}</div>
-      <Gaveta aberto={sel != null} onClose={() => setSel(null)}>{sel != null && <Detalhe key={sel} id={sel} mudou={ler} />}</Gaveta>
+      {sel != null && <DialogoPedido fechar={() => setSel(null)}><Detalhe key={sel} id={sel} mudou={ler} fechar={() => setSel(null)} /></DialogoPedido>}
     </Card>
   );
 }
 
-function Detalhe({ id, mudou }: { id: number; mudou: () => void }) {
-  const toast = useToast(), [p, setP] = useState<Row | null>(null), [motivo, setMotivo] = useState(""), [oc, setOc] = useState(false), { confirmar, dialogo } = useConfirm();
-  const [vinc, setVinc] = useState<Row | null>(null), [prods, setProds] = useState<Row[] | null>(null), [conds, setConds] = useState<Row[] | null>(null);
+// Pedido aberto num diálogo grande, no meio da tela: à esquerda o que veio do parceiro, à direita o vínculo no Lieto
+// e o nosso preço, item a item e totalizado. Serve para ver na hora se o preço veio errado, se o vínculo está errado
+// (produto ou fator) ou se algo está desproporcional. Lançado: a coluna do Lieto mostra o que ESTÁ no pedido do Lieto.
+const LIM_DIF = 15; // % acima/abaixo do nosso preço que já merece olhar
+// Diálogo grande no meio da tela (como os do inventário), não a gaveta lateral: a comparação precisa de largura
+function DialogoPedido({ fechar, children }: { fechar: () => void; children: React.ReactNode }) {
+  useEffect(() => { const k = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelectorAll("[data-modal]").length && fechar(); window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [fechar]);
+  return createPortal(
+    <div className="fixed inset-0 z-40 overflow-y-auto bg-slate-900/40 p-3 backdrop-blur-[2px] sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && fechar()}>
+      <div className="anim-entra mx-auto w-full max-w-[1500px] rounded-2xl bg-white shadow-2xl ring-1 ring-black/5">{children}</div>
+    </div>, document.body);
+}
+
+function Detalhe({ id, mudou, fechar }: { id: number; mudou: () => void; fechar: () => void }) {
+  const toast = useToast(), [p, setP] = useState<Row | null>(null), [cmp, setCmp] = useState<Row | null>(null), [erroCmp, setErroCmp] = useState(""), [oc, setOc] = useState(false), { confirmar, dialogo } = useConfirm();
+  const [vinc, setVinc] = useState<Row | null>(null), [prods, setProds] = useState<Row[] | null>(null), [conds, setConds] = useState<Row[] | null>(null), [pedeMotivo, setPedeMotivo] = useState<"" | "cancelar" | "estornar">(""), [motivo, setMotivo] = useState("");
   useEffect(() => { if (vinc?.tipo === "produto" && !prods) api<Row[]>("integracao/produtos").then(setProds).catch((e) => toast(e.message, "erro")); if (vinc?.tipo === "condicao" && !conds) api<Row[]>("integracao/condicoes").then(setConds).catch((e) => toast(e.message, "erro")); }, [vinc, prods, conds, toast]);
+  const lerCmp = useCallback(() => { setErroCmp(""); api<Row>(`integracao/pedidos/${id}/comparar`).then(setCmp).catch((e) => setErroCmp(e.message)); }, [id]);
+  useEffect(() => { api(`integracao/pedidos/${id}`).then(setP).catch((e) => toast(e.message, "erro")); lerCmp(); }, [id, toast, lerCmp]);
   async function salvarVinculo(x: Row) {
     setOc(true);
-    try { setP(await api("integracao/vinculos", { pedido: id, ...x })); setVinc(null); toast("Vinculado. Vale para os próximos pedidos desta origem.", "ok"); mudou(); } catch (e) { toast((e as Error).message, "erro"); } finally { setOc(false); }
+    try { setP(await api("integracao/vinculos", { pedido: id, ...x })); setVinc(null); lerCmp(); toast("Vinculado. Vale para os próximos pedidos desta origem.", "ok"); mudou(); } catch (e) { toast((e as Error).message, "erro"); } finally { setOc(false); }
   }
-  useEffect(() => { api(`integracao/pedidos/${id}`).then(setP).catch((e) => toast(e.message, "erro")); }, [id, toast]);
-  async function acao(a: string, body: Row = {}) {
+  async function acao(a: string, body: Row = {}, ok = "Feito.") {
     setOc(true);
-    try { setP(await api(`integracao/pedidos/${id}/${a}`, body)); toast("Feito.", "ok"); mudou(); } catch (e) { toast((e as Error).message, "erro"); } finally { setOc(false); }
+    try { setP(await api(`integracao/pedidos/${id}/${a}`, body)); lerCmp(); toast(ok, "ok"); mudou(); setPedeMotivo(""); setMotivo(""); return true; } catch (e) { toast((e as Error).message, "erro"); return false; } finally { setOc(false); }
   }
-  const pgI = usePaginacao(((p?.analise?.itens || []) as Row[]), 25, id);
-  if (!p) return <p className="p-6 text-sm text-muted">Carregando…</p>;
-  const f = p.fatura, an = p.analise, aberto = p.situacao === "RECEBIDO";
+  const f = p?.fatura, an = p?.analise, aberto = p?.situacao === "RECEBIDO";
+  // linhas: da comparação (com preços do Lieto); sem Lieto, só o que veio + vínculo
+  const linhas: Row[] = useMemo(() => cmp?.itens || (p ? (p.analise.itens as Row[]).map((i) => { const d = p.dados.itens[i.n] || {}; return { ...i, precoUnitario: d.precoUnitario, total: (d.quantidade || 0) * (d.precoUnitario || 0), qtd: i.destino ? i.quantidade * i.fator : null, preco: i.destino ? d.precoUnitario / i.fator : null, un: null }; }) : []), [cmp, p]);
+  const pg = usePaginacao(linhas, 50, id);
+  if (!p) return <div className="p-10 text-center text-sm text-muted">Carregando…</div>;
+  const semV = linhas.filter((i) => !i.destino).length, fora = linhas.filter((i) => i.dif != null && Math.abs(i.dif) > LIM_DIF).length, abaixo = linhas.filter((i) => i.preco != null && i.custo && i.preco < i.custo).length, mudouV = linhas.filter((i) => i.vinculoMudou).length;
+  const tD = cmp?.totais.deles ?? linhas.reduce((s, i) => s + (i.total || 0), 0), tN = cmp?.totais.nosso, dif = tN ? ((tD - tN) / tN) * 100 : null;
   const btnV = (x: Row) => aberto && <Button size="sm" variant="ghost" onClick={() => setVinc(x)}>{x.destino ? "Trocar" : "Vincular"}</Button>;
+  const corDif = (d: number | null) => (d == null ? "text-muted" : Math.abs(d) > 2 * LIM_DIF ? "font-semibold text-rose-700" : Math.abs(d) > LIM_DIF ? "font-semibold text-amber-700" : "text-emerald-700");
+  const th = "whitespace-nowrap px-2.5 py-2 font-medium", td = "px-2.5 py-2 align-top", tdn = td + " text-right tabular whitespace-nowrap";
   return (
-    <div className="space-y-4 p-6 text-sm">
-      <div><div className="flex items-center gap-2"><Badge v={COR[p.situacao]}>{SIT[p.situacao]}</Badge><span className="text-muted">{p.origem}</span></div>
-        <h2 className="mt-2 text-lg font-semibold">Pedido {p.numero}</h2>
-        <div className="text-muted">Recebido {fdata(p.recebido_em)}{p.versoes > 1 ? ` · atualizado ${fdata(p.atualizado_em)} (${p.versoes} versões)` : ""}</div></div>
-      {f && <div className="rounded-lg bg-brand-50 p-3 text-brand-900"><b>Faturado no Lieto</b> · {fdata(f.data)}{f.valor != null ? ` · ${frs(f.valor)}` : ""}
-        {p.nfe ? <div className={"mt-1 " + (p.nfe.cancelada ? "text-rose-700" : "")}><b>NF-e {p.nfe.numero}/{p.nfe.serie}</b> · {p.nfe.emitidaEm} · {frs(p.nfe.valor)}{p.nfe.cancelada ? ` · CANCELADA em ${fdata(p.nfe.cancelada.em)}${p.nfe.cancelada.motivo ? ": " + p.nfe.cancelada.motivo : ""}` : ""}
-          <div className="break-all text-[12px]">chave {p.nfe.chave} · protocolo {p.nfe.protocolo}</div></div> : <div className="mt-1 text-[12px]">NF-e ainda não autorizada (ou faturado sem nota).</div>}
-        <div className="mt-1 text-[12px]">Último aviso ao parceiro: {p.evento || "pedido.faturado"}{p.envio ? ` · ${ENVIO[p.envio]}` : ""}{p.envio_erro ? `: ${p.envio_erro} (${p.envio_tentativas} tentativas)` : ""}{p.enviado_em ? ` · ${fdata(p.enviado_em)}` : ""}</div></div>}
-      {p.situacao === "CANCELADO" && <p className="rounded-lg bg-slate-100 p-3">Cancelado por {p.cancelado_por} em {fdata(p.cancelado_em)}: {p.motivo}</p>}
-      {p.numdoc && <p className="rounded-lg bg-brand-50 p-3 text-brand-900">No Lieto: <b>pedido {p.numdoc}</b>, lançado em {fdata(p.lancado_em)}.{p.situacao === "LANCADO" ? " Quando for faturado no Lieto, a nota volta sozinha para o parceiro." : ""}</p>}
-      {aberto && (an.faltas.length ? <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Falta vincular: {an.faltas.join(", ")}. Vinculado tudo, o pedido entra sozinho no Lieto.</p>
-        : p.erro_lieto ? <div className="rounded-lg bg-rose-50 p-3 text-rose-900">Não entrou no Lieto: {p.erro_lieto}<div className="mt-2"><Button size="sm" loading={oc} onClick={() => acao("lancar")}>Tentar de novo</Button></div></div>
-        : <p className="rounded-lg bg-brand-50 p-3 text-brand-900">Tudo vinculado. Lançando no Lieto…</p>)}
-      <div className="space-y-1.5">
-        <div><span className="text-muted">{p.numdoc ? "Lançado na empresa: " : "Vai ser lançado na empresa: "}</span>{p.empresa ? <b>{p.empresa.codemp}{p.empresa.nome ? ` · ${p.empresa.nome}` : ""}</b> : <span className="text-amber-700">nenhuma: escolha em Sistema › Empresa por rotina › Pedidos da API</span>}</div>
-        <div><span className="text-muted">Vendedor (pela chave): </span>{an.vendedor ? <b>{an.vendedor.codven} · {an.vendedor.nome}</b> : <span className="text-amber-700">a chave não tem vendedor do Lieto (crie outra chave)</span>}</div>
-        <div><span className="text-muted">Cliente: </span>{an.cliente ? <b>{an.cliente.codcli} · {an.cliente.nome}</b> : <span className="text-amber-700">não cadastrado no Lieto ({an.documento} · {p.dados.cliente?.nome}). Cadastre no Lieto e abra o pedido de novo.</span>}
-          {p.erroLieto && <div className="text-[12px] text-rose-700">Não consegui consultar o Lieto: {p.erroLieto}</div>}</div>
-        {an.condicao && <div className="flex items-center gap-2"><span className="text-muted">Condição {an.condicao.codigo} → </span>{an.condicao.destino ? <b>{an.condicao.destino} · {an.condicao.nome}</b> : <span className="text-amber-700">sem vínculo</span>}{btnV({ tipo: "condicao", codigo: an.condicao.codigo, destino: an.condicao.destino })}</div>}
+    <div className="text-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-6 pb-4 pt-5">
+        <div><div className="flex items-center gap-2"><Badge v={COR[p.situacao]}>{SIT[p.situacao]}</Badge>{p.revisar ? <Badge v="PENDENTE">Conferir antes de lançar</Badge> : null}<span className="text-muted">{p.origem}</span></div>
+          <h2 className="mt-1.5 text-xl font-semibold">Pedido {p.numero}{p.numdoc ? <span className="ml-2 text-base font-normal text-muted">→ Lieto {p.numdoc}</span> : null}</h2>
+          <div className="text-muted">Recebido {fdata(p.recebido_em)}{p.versoes > 1 ? ` · atualizado ${fdata(p.atualizado_em)} (${p.versoes} versões)` : ""}{p.estornado_em ? ` · estornado ${fdata(p.estornado_em)} por ${p.estornado_por}` : ""}</div></div>
+        <button onClick={fechar} className="rounded-lg p-1.5 text-muted hover:bg-slate-100" aria-label="Fechar"><X className="size-5" /></button>
       </div>
-      <div><div className="mb-1 font-medium">Itens</div>
+      <div className="space-y-4 px-6 py-4">
+        <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2 xl:grid-cols-4">
+          <div><span className="text-muted">Cliente: </span>{an.cliente ? <b>{an.cliente.codcli} · {an.cliente.nome}</b> : <span className="text-amber-700">não cadastrado no Lieto ({an.documento} · {p.dados.cliente?.nome})</span>}</div>
+          <div><span className="text-muted">Vendedor: </span>{an.vendedor ? <b>{an.vendedor.codven} · {an.vendedor.nome}</b> : <span className="text-amber-700">chave sem vendedor</span>}</div>
+          <div className="flex items-center gap-1"><span className="text-muted">Condição: </span>{an.condicao ? <>{an.condicao.codigo} → {an.condicao.destino ? <b>{an.condicao.destino} · {an.condicao.nome}</b> : <span className="text-amber-700">sem vínculo</span>}{btnV({ tipo: "condicao", codigo: an.condicao.codigo, destino: an.condicao.destino })}</> : <span>a do cliente</span>}</div>
+          <div><span className="text-muted">Empresa: </span>{p.empresa ? <b>{p.empresa.codemp}{p.empresa.nome ? ` · ${p.empresa.nome}` : ""}</b> : <span className="text-amber-700">nenhuma (Sistema › Empresa por rotina)</span>}</div>
+          {p.erroLieto && <div className="text-[12px] text-rose-700 sm:col-span-2 xl:col-span-4">Não consegui consultar o Lieto: {p.erroLieto}</div>}
+        </div>
+
+        {f && <div className="rounded-lg bg-brand-50 p-3 text-brand-900"><b>Faturado no Lieto</b> · {fdata(f.data)}{f.valor != null ? ` · ${frs(f.valor)}` : ""}
+          {p.nfe ? <span className={p.nfe.cancelada ? "text-rose-700" : ""}> · <b>NF-e {p.nfe.numero}/{p.nfe.serie}</b> · {p.nfe.emitidaEm}{p.nfe.cancelada ? ` · CANCELADA em ${fdata(p.nfe.cancelada.em)}` : ""}</span> : " · NF-e ainda não autorizada"}
+          <div className="mt-1 text-[12px]">Último aviso ao parceiro: {p.evento || "pedido.faturado"}{p.envio ? ` · ${ENVIO[p.envio]}` : ""}{p.envio_erro ? `: ${p.envio_erro}` : ""}</div></div>}
+        {p.situacao === "CANCELADO" && <p className="rounded-lg bg-slate-100 p-3">Cancelado por {p.cancelado_por} em {fdata(p.cancelado_em)}: {p.motivo}</p>}
+        {p.situacao === "LANCADO" && <p className="rounded-lg bg-brand-50 p-3 text-brand-900">No Lieto: <b>pedido {p.numdoc}</b>, lançado em {fdata(p.lancado_em)}. A coluna "No Lieto" abaixo é o que está lá.{mudouV ? <b className="text-amber-800"> {mudouV} item{mudouV > 1 ? "s" : ""} com vínculo diferente do lançado: estorne para relançar com o vínculo novo.</b> : " Errado? Estorne: sai do Lieto e volta para cá para corrigir."}</p>}
+        {aberto && (an.faltas.length ? <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Falta vincular: {an.faltas.join(", ")}.{p.revisar ? " Vinculado tudo, confira e clique em Lançar no Lieto." : " Vinculado tudo, o pedido entra sozinho no Lieto."}</p>
+          : p.revisar ? <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Tudo vinculado. Este pedido foi estornado/reaberto: <b>só entra no Lieto quando você clicar em "Lançar no Lieto"</b>.</p>
+          : p.erro_lieto ? <p className="rounded-lg bg-rose-50 p-3 text-rose-900">Não entrou no Lieto: {p.erro_lieto}</p>
+          : <p className="rounded-lg bg-brand-50 p-3 text-brand-900">Tudo vinculado. Lançando no Lieto…</p>)}
+
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <Stat label="Total deles" value={frs(tD)} hint={cmp?.totais.declarado != null && Math.abs(cmp.totais.declarado - tD) > 0.05 ? <span className="text-amber-700">declarado no pedido: {frs(cmp.totais.declarado)}</span> : `${linhas.length} itens`} />
+          <Stat label="Pelos nossos preços" value={tN != null ? frs(tN) : "—"} hint={cmp ? (cmp.codtab ? `tabela do cliente (${cmp.codtab}) ou cadastro` : "preço do cadastro") : erroCmp ? "Lieto fora do ar" : "carregando…"} />
+          <Stat label="Diferença" value={dif == null ? "—" : <span className={corDif(dif)}>{frs(tD - (tN || 0))}</span>} hint={dif == null ? "" : `${dif > 0 ? "+" : ""}${fpct(dif)} sobre o nosso`} tone={dif != null && Math.abs(dif) > LIM_DIF ? "warn" : undefined} />
+          <Stat label={`Preço fora de ±${LIM_DIF}%`} value={fora} hint={abaixo ? <span className="text-rose-700">{abaixo} abaixo do custo</span> : "nenhum abaixo do custo"} tone={fora || abaixo ? "warn" : undefined} />
+          <Stat label="Sem vínculo" value={semV} hint={semV ? "não entra no Lieto" : "tudo casado"} tone={semV ? "warn" : undefined} />
+        </div>
+        {erroCmp && <p className="rounded-lg bg-rose-50 p-3 text-rose-900">Não consegui ler os preços do Lieto: {erroCmp} <Button size="sm" variant="ghost" onClick={lerCmp}>Tentar de novo</Button></p>}
+
         <div className="scroll-fino overflow-x-auto rounded-lg border border-line"><table className="w-full text-[12.5px]">
-          <thead className="text-left text-muted"><tr className="border-b border-line"><th className="px-2 py-1.5 font-medium">Código deles</th><th className="px-2 py-1.5 font-medium">Qtd</th><th className="px-2 py-1.5 font-medium">Produto no Lieto</th><th /></tr></thead>
-          <tbody>{pgI.itens.map((i: Row) => (
-            <tr key={i.n} className="border-b border-line last:border-0 align-top">
-              <td className="px-2 py-1.5"><b>{i.codigo}</b>{i.unidade ? ` ${i.unidade}` : ""}<div className="text-muted">{i.descricao}</div></td>
-              <td className="px-2 py-1.5 tabular">{i.quantidade}{i.destino && i.fator !== 1 ? <div className="text-muted">× {i.fator} = {+(i.quantidade * i.fator).toFixed(4)}</div> : null}</td>
-              <td className="px-2 py-1.5">{i.destino ? <>{i.destino} · {i.nome}</> : <span className="text-amber-700">sem vínculo</span>}</td>
-              <td className="px-2 py-1.5 text-right">{btnV({ tipo: "produto", codigo: i.codigo, unidade: i.unidade, descricao: i.descricao, destino: i.destino, fator: i.fator })}</td>
-            </tr>))}</tbody>
-        </table></div>{pgI.controles}</div>
-      <details><summary className="cursor-pointer font-medium">Dados recebidos (JSON)</summary><pre className="scroll-fino mt-1 max-h-[50vh] overflow-auto rounded-lg bg-slate-900 p-3 text-[12px] text-slate-100">{JSON.stringify(p.dados, null, 2)}</pre></details>
-      {p.situacao === "RECEBIDO" && <Field label="Motivo (para cancelar)"><input className={inputCls} value={motivo} onChange={(e) => setMotivo(e.target.value)} /></Field>}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="danger" loading={oc} disabled={p.situacao !== "RECEBIDO" || !motivo.trim()} onClick={async () => { if (await confirmar({ titulo: "Cancelar pedido?", texto: `Pedido ${p.numero}`, perigo: true })) acao("cancelar", { motivo }); }}>Cancelar</Button>
-        {p.situacao === "FATURADO" && p.webhook && <Button variant="secondary" loading={oc} onClick={() => acao("reenviar")}>Reenviar ao parceiro</Button>}
+          <thead className="text-left text-[12px] text-muted">
+            <tr className="border-b border-line text-[11px] uppercase tracking-wide"><th colSpan={5} className="bg-slate-50 px-2.5 py-1.5 font-semibold">Veio do parceiro</th><th colSpan={4} className="border-l border-line bg-brand-50/60 px-2.5 py-1.5 font-semibold text-brand-800">{p.numdoc ? "No Lieto (lançado)" : "Vínculo no Lieto"}</th><th colSpan={4} className="border-l border-line bg-emerald-50/60 px-2.5 py-1.5 font-semibold text-emerald-800">Nosso preço</th><th /></tr>
+            <tr className="border-b border-line">
+              <th className={th}>Código · descrição deles</th><th className={th}>Un</th><th className={th + " text-right"}>Qtd</th><th className={th + " text-right"}>Preço un</th><th className={th + " text-right"}>Total</th>
+              <th className={th + " border-l border-line"}>Produto</th><th className={th + " text-right"}>Fator</th><th className={th + " text-right"}>Qtd</th><th className={th + " text-right"}>Preço un</th>
+              <th className={th + " border-l border-line text-right"}>Nosso</th><th className={th + " text-right"}>Dif.</th><th className={th + " text-right"}>Custo</th><th className={th + " text-right"}>Total nosso</th><th />
+            </tr></thead>
+          <tbody>{pg.itens.map((i) => { const ab = i.preco != null && i.custo && i.preco < i.custo; return (
+            <tr key={i.n} className={cx("border-b border-line last:border-0", !i.destino ? "bg-amber-50/50" : i.dif != null && Math.abs(i.dif) > LIM_DIF ? "bg-amber-50/40" : "", ab && "bg-rose-50/50")}>
+              <td className={td}><b>{i.codigo}</b><div className="max-w-[300px] text-muted">{i.descricao}</div></td><td className={td}>{i.unidade}</td>
+              <td className={tdn}>{fq(i.quantidade)}</td><td className={tdn}>{frs5(i.precoUnitario)}</td><td className={tdn + " font-medium"}>{frs(i.total)}</td>
+              <td className={td + " border-l border-line"}>{i.destino ? <><b>{i.destino}</b>{i.un ? <span className="text-muted"> {i.un}</span> : null}<div className="max-w-[300px] text-muted">{i.nome}</div>{i.vinculoMudou && <div className="text-[11.5px] font-medium text-amber-700">vínculo atual é outro: estorne para relançar</div>}</> : <span className="font-medium text-amber-700">sem vínculo</span>}</td>
+              <td className={tdn}>{i.destino ? (i.fator === 1 ? "1" : fq(i.fator)) : ""}</td><td className={tdn}>{i.qtd != null ? fq(i.qtd) : ""}</td><td className={tdn}>{i.preco != null ? frs5(i.preco) : ""}</td>
+              <td className={tdn + " border-l border-line"} title={i.origemNosso || ""}>{i.nosso != null ? frs5(i.nosso) : <span className="text-muted">—</span>}</td>
+              <td className={tdn + " " + corDif(i.dif)}>{i.dif == null ? "" : `${i.dif > 0 ? "+" : ""}${fpct(i.dif)}`}</td>
+              <td className={tdn + (ab ? " font-semibold text-rose-700" : " text-muted")}>{i.custo ? frs5(i.custo) : ""}</td>
+              <td className={tdn}>{i.totalNosso != null ? frs(i.totalNosso) : ""}</td>
+              <td className={td + " text-right"}>{btnV({ tipo: "produto", codigo: i.codigo, unidade: i.unidade, descricao: i.descricao, destino: i.destino, fator: i.fator })}</td>
+            </tr>); })}</tbody>
+          <tfoot><tr className="border-t-2 border-line bg-slate-50 font-semibold"><td className={td} colSpan={4}>Total</td><td className={tdn}>{frs(tD)}</td><td className={td + " border-l border-line"} colSpan={4} /><td className={tdn + " border-l border-line"} /><td className={tdn + " " + corDif(dif)}>{dif == null ? "" : `${dif > 0 ? "+" : ""}${fpct(dif)}`}</td><td /><td className={tdn}>{tN != null ? frs(tN) : ""}</td><td /></tr></tfoot>
+        </table></div>{pg.controles}
+        <p className="text-[12px] text-muted">Preço un do Lieto = preço deles ÷ fator. Nosso = tabela de preço do cliente, se o produto estiver nela; senão o preço de venda do cadastro. Dif. = preço deles convertido contra o nosso (âmbar acima de {LIM_DIF}%, vermelho acima de {2 * LIM_DIF}%).</p>
+        <details><summary className="cursor-pointer font-medium">Dados recebidos (JSON)</summary><pre className="scroll-fino mt-1 max-h-[50vh] overflow-auto rounded-lg bg-slate-900 p-3 text-[12px] text-slate-100">{JSON.stringify(p.dados, null, 2)}</pre></details>
       </div>
+      <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 rounded-b-2xl border-t border-line bg-white px-6 py-4">
+        {p.situacao === "LANCADO" && <Button variant="danger" loading={oc} onClick={() => setPedeMotivo("estornar")}>Estornar do Lieto</Button>}
+        {aberto && <Button variant="danger" loading={oc} onClick={() => setPedeMotivo("cancelar")}>Cancelar pedido</Button>}
+        {p.situacao === "CANCELADO" && <Button variant="secondary" loading={oc} onClick={() => acao("reabrir", {}, "Reaberto. Confira e lance no Lieto.")}>Reabrir</Button>}
+        {p.situacao === "FATURADO" && p.webhook && <Button variant="secondary" loading={oc} onClick={() => acao("reenviar")}>Reenviar ao parceiro</Button>}
+        {aberto && (p.revisar || p.erro_lieto) && <Button loading={oc} disabled={!!an.faltas.length} title={an.faltas.length ? `Falta vincular: ${an.faltas.join(", ")}` : ""} onClick={async () => { if (await confirmar({ titulo: `Lançar o pedido ${p.numero} no Lieto?`, texto: `${linhas.length} itens · ${frs(tD)}${fora ? ` · ${fora} com preço fora de ±${LIM_DIF}%` : ""}` })) acao("lancar", {}, "Lançado no Lieto."); }}>Lançar no Lieto</Button>}
+        <Button variant="secondary" onClick={fechar}>Fechar</Button>
+      </div>
+      <Modal aberto={!!pedeMotivo} onClose={() => !oc && setPedeMotivo("")} titulo={pedeMotivo === "estornar" ? `Estornar o pedido ${p.numdoc} do Lieto?` : `Cancelar o pedido ${p.numero}?`}
+        descricao={pedeMotivo === "estornar" ? "O pedido é excluído do Lieto (o estoque reservado volta) e este pedido volta para cá, para corrigir vínculo ou preço. Ele só entra de novo quando você clicar em Lançar no Lieto. Pedido faturado, em conferência ou com qualquer outro registro ligado no Lieto não é estornado." : "Não entra no Lieto. Se o parceiro reenviar o mesmo número, ele volta para cá para conferir."}
+        rodape={<><Button variant="secondary" onClick={() => setPedeMotivo("")}>Voltar</Button><Button variant="danger" loading={oc} disabled={!motivo.trim()} onClick={() => acao(pedeMotivo, { motivo }, pedeMotivo === "estornar" ? "Estornado. O pedido saiu do Lieto." : "Cancelado.")}>{pedeMotivo === "estornar" ? "Estornar" : "Cancelar pedido"}</Button></>}>
+        <Field label="Motivo *"><input className={inputCls} value={motivo} onChange={(e) => setMotivo(e.target.value)} autoFocus placeholder={pedeMotivo === "estornar" ? "Ex.: vínculo errado do 5535" : ""} /></Field>
+      </Modal>
       <Modal aberto={!!vinc} onClose={() => setVinc(null)} titulo={vinc?.tipo === "produto" ? `Produto ${vinc.codigo}${vinc.unidade ? " " + vinc.unidade : ""} → Lieto` : `Condição ${vinc?.codigo} → Lieto`}
         descricao={`Vale para todos os pedidos da origem ${p.origem}.${vinc?.descricao ? " Descrição deles: " + vinc.descricao : ""}`}
         rodape={<><Button variant="secondary" onClick={() => setVinc(null)}>Voltar</Button><Button loading={oc} disabled={!vinc?.novo || (vinc.tipo === "produto" && !(Number(vinc.fator) > 0))} onClick={() => salvarVinculo({ tipo: vinc!.tipo, codigo: vinc!.codigo, unidade: vinc!.unidade, destino: vinc!.novo.cod, nome: vinc!.novo.nome, fator: vinc!.fator })}>Vincular</Button></>}>
@@ -131,7 +190,7 @@ function Vinculos() {
   useEffect(() => { ler(); }, [ler]);
   const q = b.trim().toUpperCase(), f = l.filter((v) => !q || `${v.origem} ${v.codigo} ${v.destino} ${v.nome}`.toUpperCase().includes(q)), pg = usePaginacao(f, 25, q);
   async function remover(v: Row) {
-    if (!(await confirmar({ titulo: "Remover vínculo?", texto: `${v.origem}: ${v.codigo} → ${v.destino}. Os pedidos abertos com esse código voltam a ficar pendentes.`, perigo: true }))) return;
+    if (!(await confirmar({ titulo: "Remover vínculo?", texto: `${v.origem}: ${v.codigo} → ${v.destino}. Pedidos ainda não lançados com esse código voltam a ficar pendentes. Pedido já lançado no Lieto não muda: para refazer, abra o pedido e clique em Estornar.`, perigo: true }))) return;
     try { await api("integracao/vinculos/remover", v); ler(); } catch (e) { toast((e as Error).message, "erro"); }
   }
   return (

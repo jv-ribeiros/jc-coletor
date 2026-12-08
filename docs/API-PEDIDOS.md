@@ -10,7 +10,7 @@ Você envia pedidos; quando forem faturados, recebe a nota de volta.
    Nessa fase você pode reenviar o mesmo `numero` para corrigir. Um código novo só atrasa o primeiro pedido em que aparece.
 3. **O pedido entra no nosso sistema** e passa a `LANCADO`. A partir daqui não aceita mais alteração (`409`): fale com a empresa.
    **Faturado**, passa a `FATURADO`. Quando a NF-e é autorizada, o pedido ganha o bloco `nfe` (número, série, chave, protocolo).
-   Se não for atendido, fica `CANCELADO`, com o motivo.
+   Se não for atendido, fica `CANCELADO`, com o motivo. Pedido `CANCELADO` reenviado com o mesmo número volta para `RECEBIDO` (a empresa confere antes de lançar).
 4. **Você recebe a nota**: pelo webhook, se tiver, ou consultando `GET /faturados`. Recomendado usar a consulta mesmo com webhook, como garantia.
 
 ## Regras gerais
@@ -118,7 +118,7 @@ Sempre `{ "erro": "..." }`. No `422` vem `detalhes` com cada campo errado, ex.: 
 | 400 | JSON inválido |
 | 401 | chave ausente, errada ou revogada |
 | 404 | pedido não encontrado |
-| 409 | pedido já lançado, faturado ou cancelado: não aceita alteração |
+| 409 | pedido já lançado ou faturado: não aceita alteração |
 | 413 | corpo maior que 1 MB |
 | 415 | faltou `Content-Type: application/json` |
 | 422 | fora das regras acima |

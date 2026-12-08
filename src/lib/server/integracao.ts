@@ -177,9 +177,11 @@ export function receber(k: Row, b: Row) {
   if (dados.length > 1_000_000) throw new Erro("Pedido maior que 1 MB.", 413);
   return tx(() => {
     const ex = db().prepare("SELECT * FROM api_pedidos WHERE chave_id = ? AND numero = ?").get(k.id, numero) as Row | undefined;
-    if (ex && ex.situacao !== "RECEBIDO") throw new Erro(`Pedido ${numero} já está ${ex.situacao.toLowerCase()} e não pode ser alterado.`, 409);
+    if (ex && !["RECEBIDO", "CANCELADO"].includes(ex.situacao)) throw new Erro(`Pedido ${numero} já está ${ex.situacao.toLowerCase()} e não pode ser alterado.`, 409);
     if (ex) {
-      db().prepare("UPDATE api_pedidos SET dados = ?, atualizado_em = ?, versoes = versoes + 1, codcli = NULL, nomcli = NULL WHERE id = ?").run(dados, agora(), ex.id);
+      // cancelado e reenviado: volta para a fila, mas espera a gestão conferir antes de entrar no Lieto
+      db().prepare(`UPDATE api_pedidos SET dados = ?, atualizado_em = ?, versoes = versoes + 1, codcli = NULL, nomcli = NULL,
+        situacao = 'RECEBIDO', revisar = CASE WHEN situacao = 'CANCELADO' THEN 1 ELSE revisar END, cancelado_em = NULL, cancelado_por = NULL, motivo = NULL, erro_lieto = NULL WHERE id = ?`).run(dados, agora(), ex.id);
       evento("integracao", ex.id, null, "PEDIDO ATUALIZADO PELA API", `${k.nome}: ${numero}`);
       setTimeout(() => preparar(ex.id), 0);
       return { status: 200, corpo: publico(db().prepare("SELECT * FROM api_pedidos WHERE id = ?").get(ex.id) as Row) };
@@ -276,7 +278,7 @@ export function vincular(b: Row, u: Usuario) {
   return lancar(p.id).then(() => obter(p.id));
 }
 
-export function removerVinculo(b: Row, u: Usuario) {
+export function removerVinculo(b: Row, u: Usuario) { // pedido já lançado não muda: para refazer, estorne o pedido
   const r = db().prepare("DELETE FROM api_depara WHERE origem = ? AND tipo = ? AND codigo = ? AND unidade = ?").run(String(b.origem), String(b.tipo), String(b.codigo), String(b.unidade ?? ""));
   if (!r.changes) throw new Erro("Vínculo não encontrado.", 404);
   evento("integracao", "vinculo", u, "REMOVEU VÍNCULO", b);
@@ -290,7 +292,7 @@ export function listar(q: URLSearchParams) {
   if (b) { w.push("(p.numero LIKE ? OR p.dados LIKE ?)"); a.push(`%${b}%`, `%${b}%`); }
   return (db().prepare(`${SEL_PED} ${w.length ? "WHERE " + w.join(" AND ") : ""} ORDER BY p.id DESC LIMIT 1000`).all(...a) as Row[]).map((p) => ({
     id: p.id, numero: p.numero, situacao: p.situacao, recebido_em: p.recebido_em, atualizado_em: p.atualizado_em, versoes: p.versoes, faturado_em: p.faturado_em,
-    envio: p.envio, envio_erro: p.envio_erro, origem: p.origem, vendedor: p.nomven || p.chave_nome, numdoc: p.numdoc, erro_lieto: p.erro_lieto, faltas: p.situacao === "RECEBIDO" ? analisar(p).faltas : [] }));
+    envio: p.envio, envio_erro: p.envio_erro, origem: p.origem, revisar: p.revisar, vendedor: p.nomven || p.chave_nome, numdoc: p.numdoc, erro_lieto: p.erro_lieto, faltas: p.situacao === "RECEBIDO" ? analisar(p).faltas : [] }));
 }
 
 export async function obter(id: number) {
@@ -308,7 +310,10 @@ export async function obter(id: number) {
 // "Tentar de novo" na gestão (o sincronizador também tenta sozinho a cada minuto)
 export async function relancar(id: number, u: Usuario) {
   evento("integracao", id, u, "PEDIU NOVO LANÇAMENTO NO LIETO");
+  db().prepare("UPDATE api_pedidos SET revisar = 0 WHERE id = ? AND situacao = 'RECEBIDO'").run(id);
   await verificarCliente(id);
+  const p = db().prepare(SEL_PED + " WHERE p.id = ?").get(id) as Row | undefined;
+  if (p?.situacao === "RECEBIDO" && analisar(p).faltas.length) throw new Erro(`Falta vincular: ${analisar(p).faltas.join(", ")}.`);
   await lancar(id);
   return obter(id);
 }
@@ -317,9 +322,109 @@ export async function cancelar(id: number, b: Row, u: Usuario) {
   const motivo = String(b.motivo ?? "").trim().slice(0, 500);
   if (!motivo) throw new Erro("Informe o motivo.");
   const r = db().prepare("UPDATE api_pedidos SET situacao = 'CANCELADO', cancelado_em = ?, cancelado_por = ?, motivo = ? WHERE id = ? AND situacao = 'RECEBIDO'").run(agora(), u.nome, motivo, id);
-  if (!r.changes) throw new Erro("Só pedido ainda não lançado no Lieto pode ser cancelado aqui. Lançado: exclua no Lieto, que o cancelamento volta sozinho.");
+  if (!r.changes) throw new Erro("Só pedido ainda não lançado no Lieto pode ser cancelado aqui. Lançado no Lieto: estorne primeiro (botão Estornar).");
   evento("integracao", id, u, "CANCELOU PEDIDO DA API", motivo);
   return obter(id);
+}
+
+// ---------------- estorno: tira o pedido do Lieto e devolve para a fila (para corrigir vínculo, preço ou quantidade) ----------------
+// Só pedido em aberto (SITDOC 'PED', sem DATFAT) e que tenha sido lançado por nós (marca no OBSINT).
+// No Lieto, excluir o pedido apaga em CASCATA movimento de estoque, lotes, despesas, comissões… Por isso só exclui se o pedido
+// não tem NADA ligado além dos próprios itens (PEDIDOS2), PEDIDOS3 e parcelas (PEDIDOS4). Qualquer outra ligação: recusa e diz qual.
+// O estoque reservado volta pelo próprio Lieto (TRG_COMPENSAESTOQUE_PEDIDOS2 no delete).
+// Depois do estorno o pedido fica RECEBIDO com revisar = 1: não entra de novo sozinho, só pelo botão "Lançar no Lieto".
+const LIGADOS: [string, string, "doc" | "ide"][] = [
+  ["PEDIDOS5", "NUMDOC", "doc"], ["PEDIDOS6", "NUMDOC", "doc"], ["PEDIDOS7", "NUMDOC", "doc"], ["PEDIDOS8", "NUMDOC", "doc"], ["PEDIDOS9", "NUMDOC", "doc"],
+  ["DESPESAS", "IDEPED", "doc"], ["FUNCIONARIOS1", "IDEPED", "doc"], ["RPEDIDOS3", "NUMDOC", "doc"], ["CCUSTOS1", "IDEPED", "doc"], ["DEVOLUCOES3", "NUMPED", "doc"],
+  ["OFICINA1", "NUMPED", "doc"], ["ROMANEIOS", "NUMDOC", "doc"], ["CONFERENCIAS", "NUMDOC", "doc"], ["CONFERENCIAS1", "NUMPED", "doc"],
+  ["MESTOQUE", "IDEPED", "ide"], ["LOTESSAIDAS", "IDEPED", "ide"], ["NOTAS2", "IDEPED", "ide"], ["FAC1", "IDEPRO", "ide"], ["COMPRAS2", "IDEPED", "ide"],
+];
+export async function estornar(id: number, b: Row, u: Usuario) {
+  const motivo = String(b.motivo ?? "").trim().slice(0, 500);
+  if (!motivo) throw new Erro("Informe o motivo do estorno.");
+  const p = db().prepare(SEL_PED + " WHERE p.id = ?").get(id) as Row | undefined;
+  if (!p) throw new Erro("Pedido não encontrado.", 404);
+  if (!["LANCADO", "CANCELADO"].includes(p.situacao) || !p.numdoc) throw new Erro(p.situacao === "FATURADO" ? "Pedido já faturado no Lieto: cancele a nota/fatura no Lieto primeiro." : "Este pedido não está lançado no Lieto.");
+  const { pedidosAbertos } = await import("./conferencia");
+  if (pedidosAbertos().includes(Number(p.numdoc))) throw new Erro(`O pedido ${p.numdoc} está numa conferência em aberto no coletor. Cancele a conferência antes de estornar.`);
+  await ddl.exigir("pedidos_api");
+  const apagou = await emTransacao(async (t) => {
+    // OBSINT é blob: a marca é conferida no próprio SQL
+    const pd = (await fbConsultar(t, "select numdoc, datfat, sitdoc, case when obsint starting with ? then 1 else 0 end nossa from pedidos1 where numdoc = ?", [marca(id), p.numdoc]))[0];
+    if (!pd) return false; // já excluído no Lieto: só devolve para a fila
+    if (!num(pd.NOSSA)) throw new Erro(`O pedido ${p.numdoc} do Lieto não tem a marca "${marca(id)}": não foi lançado por aqui, não mexo nele.`);
+    if (pd.DATFAT) throw new Erro(`O pedido ${p.numdoc} já foi faturado no Lieto. Estorne o faturamento no Lieto primeiro.`);
+    if (txt(pd.SITDOC) && txt(pd.SITDOC) !== "PED") throw new Erro(`O pedido ${p.numdoc} está com situação ${txt(pd.SITDOC)} no Lieto (não está mais em aberto).`);
+    const ides = (await fbConsultar(t, "select numide from pedidos2 where numdoc = ?", [p.numdoc])).map((x) => num(x.NUMIDE));
+    for (const [tab, col, tipo] of LIGADOS) {
+      if (tipo === "ide" && !ides.length) continue;
+      const sql = tipo === "doc" ? `select count(*) n from ${tab} where ${col} = ?` : `select count(*) n from ${tab} where ${col} in (${ides.map(() => "?").join(",")})`;
+      let n = 0;
+      try { n = num((await fbConsultar(t, sql, tipo === "doc" ? [p.numdoc] : ides))[0].N); }
+      catch (e) { if (/Table unknown|Column unknown/i.test((e as Error).message)) continue; throw e; }
+      if (n) throw new Erro(`O pedido ${p.numdoc} já tem registro ligado no Lieto (${tab}: ${n}). Estorne por lá; aqui só excluo pedido sem nada ligado.`);
+    }
+    await executar(t, "delete from pedidos4 where numdoc = ?", [p.numdoc]);
+    await executar(t, "delete from pedidos3 where numdoc = ?", [p.numdoc]);
+    await executar(t, "delete from pedidos2 where numdoc = ?", [p.numdoc]);
+    await executar(t, "delete from pedidos1 where numdoc = ?", [p.numdoc]);
+    return true;
+  });
+  db().prepare(`UPDATE api_pedidos SET situacao = 'RECEBIDO', revisar = 1, numdoc = NULL, lancado_em = NULL, erro_lieto = NULL, cancelado_em = NULL, cancelado_por = NULL,
+    motivo = NULL, estornado_em = ?, estornado_por = ? WHERE id = ?`).run(agora(), u.nome, id);
+  evento("integracao", id, u, "ESTORNOU PEDIDO DO LIETO", { numdoc: p.numdoc, excluidoNoLieto: apagou, motivo });
+  return obter(id);
+}
+
+// Cancelado (aqui ou excluído no Lieto) volta para a fila, esperando conferência
+export function reabrir(id: number, u: Usuario) {
+  const r = db().prepare(`UPDATE api_pedidos SET situacao = 'RECEBIDO', revisar = 1, numdoc = NULL, lancado_em = NULL, erro_lieto = NULL, cancelado_em = NULL, cancelado_por = NULL, motivo = NULL
+    WHERE id = ? AND situacao = 'CANCELADO'`).run(id);
+  if (!r.changes) throw new Erro("Só pedido cancelado pode ser reaberto.");
+  evento("integracao", id, u, "REABRIU PEDIDO DA API");
+  return obter(id);
+}
+
+// ---------------- comparação: o que veio x o vínculo x o que temos no Lieto ----------------
+// Por item: quantidade e preço deles, convertidos pelo fator para a unidade do Lieto, ao lado do nosso preço
+// (tabela do cliente, se o produto estiver nela; senão o preço de venda do cadastro) e do custo.
+// Lançado: a coluna do Lieto mostra o que ESTÁ no pedido do Lieto (PEDIDOS2), não o vínculo de hoje.
+export async function comparar(id: number) {
+  const p = db().prepare(SEL_PED + " WHERE p.id = ?").get(id) as Row | undefined;
+  if (!p) throw new Erro("Pedido não encontrado.", 404);
+  const an = analisar(p), d = JSON.parse(p.dados);
+  return comConexao(async (c) => {
+    const cli = p.codcli ? (await fbConsultar(c, "select codtab from clientes where codcli = ?", [p.codcli]))[0] : null, codtab = cli ? num(cli.CODTAB) : 0;
+    const lanc = p.numdoc ? await fbConsultar(c, "select idepro, codpro, nompro, unipro, qntpro, prepro from pedidos2 where numdoc = ? order by idepro", [p.numdoc]) : [];
+    const doLieto = new Map(lanc.map((x) => [num(x.IDEPRO), x]));
+    const cache = new Map<string, Row | null>();
+    const produto = async (cod: string) => {
+      if (!cache.has(cod)) {
+        const pr = (await fbConsultar(c, "select codpro, nompro, unipro, prepro, precus from produtos where codpro = ?", [cod]))[0];
+        const tb = pr && codtab ? (await fbConsultar(c, "select first 1 prepro, nomtab from tabelas1 where codtab = ? and codpro = ? and prepro > 0 and (datval is null or datval >= current_date) order by dattab desc, numide desc", [codtab, cod]))[0] : null;
+        cache.set(cod, pr ? { codpro: txt(pr.CODPRO), nome: txt(pr.NOMPRO), un: txt(pr.UNIPRO), venda: num(pr.PREPRO), custo: num(pr.PRECUS), tabela: tb ? num(tb.PREPRO) : null, nomtab: tb ? txt(tb.NOMTAB) : null } : null);
+      }
+      return cache.get(cod)!;
+    };
+    const itens: Row[] = [];
+    for (const [n, i] of (d.itens as Row[]).entries()) {
+      const v = an.itens[n], l = doLieto.get(n + 1);
+      const cod = l ? txt(l.CODPRO) : v.destino, fator = l ? (i.quantidade ? num(l.QNTPRO) / i.quantidade : v.fator) : v.fator;
+      const pr = cod ? await produto(cod) : null;
+      const qtd = l ? num(l.QNTPRO) : cod ? Math.round(i.quantidade * fator * 1e4) / 1e4 : null;
+      const preco = l ? num(l.PREPRO) : cod ? r5(i.precoUnitario / fator) : null;
+      const nosso = pr ? (pr.tabela ?? pr.venda) : null;
+      itens.push({
+        n, codigo: v.codigo, unidade: v.unidade, descricao: v.descricao, quantidade: i.quantidade, precoUnitario: i.precoUnitario, total: r2(i.quantidade * i.precoUnitario + (i.frete || 0) + (i.outras || 0)),
+        destino: cod || null, nome: l ? txt(l.NOMPRO) : pr?.nome ?? v.nome, un: l ? txt(l.UNIPRO) : pr?.un ?? null, fator, qtd, preco,
+        nosso, origemNosso: pr?.tabela != null ? `tabela ${pr.nomtab || codtab}` : pr ? "cadastro" : null, custo: pr?.custo ?? null,
+        totalNosso: nosso != null && qtd != null ? r2(qtd * nosso) : null, dif: nosso && preco != null ? Math.round(((preco - nosso) / nosso) * 1000) / 10 : null,
+        vinculoMudou: !!l && (v.destino !== txt(l.CODPRO) || Math.abs(v.fator - fator) > 1e-6), lancado: !!l,
+      });
+    }
+    const soma = (k: string) => r2(itens.reduce((s, x) => s + (Number((x as Row)[k]) || 0), 0));
+    return { itens, totais: { deles: soma("total"), nosso: soma("totalNosso"), declarado: d.total ?? null }, codtab, lancado: !!p.numdoc };
+  });
 }
 
 export function reenviar(id: number, u: Usuario) {
@@ -391,7 +496,7 @@ const preparar = (id: number) => verificarCliente(id).catch(() => {}).then(() =>
 
 async function lancarAgora(id: number) {
   const p = db().prepare(SEL_PED + " WHERE p.id = ?").get(id) as Row | undefined;
-  if (!p || p.situacao !== "RECEBIDO" || analisar(p).faltas.length) return;
+  if (!p || p.situacao !== "RECEBIDO" || p.revisar || analisar(p).faltas.length) return; // revisar: estornado/reaberto, só entra pelo botão
   const an = analisar(p), d = JSON.parse(p.dados), cfg = getConfig(), usu = cfg.lancamento.codfun || 1;
   try {
     const codemp = empresaDe("pedidos_api"); // sem empresa configurada: não lança (erro aparece no pedido)
