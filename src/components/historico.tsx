@@ -152,7 +152,7 @@ function PedirEstorno({ x, fechar, feito }: { x: Row; fechar: () => void; feito:
     try { await api(`coletor/historico/${x.tipo}/${x.id}/estorno`, { motivo: m }); toast("Pedido enviado à gestão."); feito(); } catch (e) { setErro((e as Error).message); } finally { setOc(false); }
   }
   return (
-    <div className="folha" onMouseDown={(e) => e.target === e.currentTarget && fechar()}><div>
+    <div className="janela-baixo" onMouseDown={(e) => e.target === e.currentTarget && fechar()}><div>
       <b className="text-[19px]">Pedir estorno</b>
       <p className="text-[15px] text-muted">{tituloDe(x)} · {qtdDe(x)} · {quando(x.criado_em)}</p>
       <textarea autoFocus className={campoCol + " !h-28 rounded-2xl py-3"} maxLength={500} value={m} onChange={(e) => setM(e.target.value)} placeholder="O que está errado e o que deveria ser. Ex.: lancei 120, eram 12." />
@@ -176,7 +176,7 @@ export function useRepetido(tipo: TipoH, verHistorico: () => void) {
   }, [tipo]);
   const fim = (v: boolean, hist = false) => { setAsk(null); resp.current(v); if (hist) verHistorico(); };
   const dialogo = ask && (
-    <div className="folha"><div>
+    <div className="janela-baixo"><div>
       <div className="aviso-a !p-4">
         <b className="block text-[19px] text-[#5a3d00]">Já lançado hoje</b>
         {ask.itens.map((i) => {

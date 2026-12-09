@@ -322,5 +322,5 @@ body.coletor .inv .lfim { padding: 16px 12px 24px; }
 .hi .u { font-weight: 700; color: #2a4a8a; } .hi.cn { opacity: .55; } .hi.cn .q { text-decoration: line-through; }
 .st { font-size: 12.5px; font-weight: 700; border-radius: 8px; padding: 2px 8px; white-space: nowrap; background: var(--sv); color: var(--color-muted); }
 .st.LANCADA { background: #e2f3ea; color: #17683c; } .st.ERRO { background: #fdeaee; color: #a51d39; } .st.PENDENTE { background: #fdf1d8; color: #7a5200; }
-.folha { position: fixed; inset: 0; z-index: 50; background: #14181d80; display: flex; align-items: flex-end; justify-content: center; }
-.folha > div { width: 100%; max-width: 560px; max-height: 92dvh; overflow-y: auto; background: var(--color-canvas); border-radius: 26px 26px 0 0; padding: 16px 14px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
+.janela-baixo { position: fixed; inset: 0; z-index: 50; background: #14181d80; display: flex; align-items: flex-end; justify-content: center; }
+.janela-baixo > div { width: 100%; max-width: 560px; max-height: 92dvh; overflow-y: auto; background: var(--color-canvas); border-radius: 26px 26px 0 0; padding: 16px 14px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
