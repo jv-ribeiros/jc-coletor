@@ -261,6 +261,13 @@ const rotas: [string, string, Handler][] = [
   ["GET", "conferencia/romaneio/:n/volumes", ({ p }) => CF.volumes(Number(p[0]))],
   ["POST", "conferencia/romaneio/:n/volumes", ({ p, body, usuario }) => CF.conferirVolume(Number(p[0]), body, usuario!)],
   ["POST", "conferencia/romaneio", ({ body, usuario }) => CF.abrirRomaneio(body, usuario!)],
+  // corte e estorno da conferência (design/pages/conferencia-corte-estorno_v1.html)
+  ["GET", "conferencia/motivos-corte", () => CF.motivosCorte()],
+  ["POST", "conferencia/motivos-corte", ({ body, usuario }) => CF.salvarMotivosCorte(body, usuario!)],
+  ["GET", "conferencia/:id/corte", ({ p, usuario }) => CF.previaCorte(Number(p[0]), usuario!)],
+  ["GET", "conferencia/:id/estorno", ({ p }) => CF.estornoInfo(Number(p[0]))],
+  ["POST", "conferencia/:id/estornar", ({ p, body, usuario }) => CF.estornar(Number(p[0]), body, usuario!)],
+  ["POST", "conferencia/:id/pedir-estorno", ({ p, body, usuario }) => CF.pedirEstorno(Number(p[0]), body, usuario!)],
   // acréscimo no pedido durante a conferência: a lista acompanha o Lieto (sem Lieto, segue com o que tem)
   ["GET", "conferencia/:id", async ({ p, usuario }) => { await CF.sincronizar(Number(p[0]), usuario).catch(() => null); return CF.obter(Number(p[0]), false); }],
   ["GET", "conferencia/:id/gestao", async ({ p, usuario }) => { await CF.sincronizar(Number(p[0]), usuario).catch(() => null); return CF.obter(Number(p[0]), true); }],
@@ -274,7 +281,7 @@ const rotas: [string, string, Handler][] = [
     if (ps.length === 1 && Number(body.total) && r.ok !== false) { try { await CF.registrarVolumes(ps[0], Math.trunc(Number(body.total)), usuario!); } catch (e) { return { ...r, avisoVolumes: (e as Error).message }; } }
     return r;
   }],
-  ["POST", "conferencia/:id/encerrar", ({ p, body, usuario }) => CF.encerrar(Number(p[0]), usuario!, body.obs)],
+  ["POST", "conferencia/:id/encerrar", ({ p, body, usuario }) => CF.encerrar(Number(p[0]), usuario!, body.obs, body.cortes)],
   ["POST", "conferencia/:id/cancelar", ({ p, body, usuario }) => CF.cancelar(Number(p[0]), usuario!, body.obs)],
 
   // ---------- recebimento de compra ----------

@@ -100,13 +100,24 @@ export function pedirEstorno(b: Row, u: Usuario) {
   return { id: pid };
 }
 
+// Pedido de estorno de outro módulo (conferência): mesma fila da gestão
+export function registrarPedido(modulo: string, tipo: string, ref: number, resumo: string, motivo: unknown, u: Usuario) {
+  const m = limparObs(motivo);
+  if (!m) throw new Erro("Escreva o motivo: o que está errado.");
+  if (db().prepare("SELECT 1 FROM estorno_pedidos WHERE modulo = ? AND ref = ? AND situacao = 'PENDENTE'").get(modulo, ref)) throw new Erro("Já existe um pedido de estorno aberto para isto.");
+  const pid = Number(db().prepare("INSERT INTO estorno_pedidos (modulo, tipo, ref, resumo, motivo, codfun, usuario, em, situacao) VALUES (?,?,?,?,?,?,?,?,'PENDENTE')")
+    .run(modulo, tipo, ref, resumo.slice(0, 300), m, u.codfun, u.nome, agora()).lastInsertRowid);
+  evento(modulo, ref, u, "PEDIU ESTORNO PELO COLETOR", m);
+  return { id: pid };
+}
+
 // Chamado quando a gestão estorna ou cancela: o pedido aberto daquele lançamento fecha sozinho
-export function resolverPedidos(modulo: "producao" | "mov", ref: number, u: Usuario, como = "FEITO") {
+export function resolverPedidos(modulo: "producao" | "mov" | "conferencia", ref: number, u: Usuario, como = "FEITO") {
   db().prepare("UPDATE estorno_pedidos SET situacao = ?, resolvido_por = ?, resolvido_em = ? WHERE modulo = ? AND ref = ? AND situacao = 'PENDENTE'").run(como, u.nome, agora(), modulo, ref);
 }
 
 // Gestão: só os pedidos das rotinas que a pessoa trata (produção: producao_gestao; movimentos: estornar ou a própria rotina)
-const tratados = (rotinas: string[]) => [...(rotinas.includes("producao_gestao") ? ["producao"] : []), ...TIPOS.filter((t) => t !== "producao" && (rotinas.includes(t) || rotinas.includes("estornar")))];
+const tratados = (rotinas: string[]) => [...(rotinas.includes("producao_gestao") ? ["producao"] : []), ...(rotinas.includes("conferencia_gestao") ? ["conferencia"] : []), ...TIPOS.filter((t) => t !== "producao" && (rotinas.includes(t) || rotinas.includes("estornar")))];
 export const pedidos = (rotinas: string[], q: URLSearchParams) => {
   const ts = tratados(rotinas), so = q.get("tipo");
   const l = so ? ts.filter((t) => so.split(",").includes(t)) : ts;
@@ -122,5 +133,5 @@ export function responder(id: number, b: Row, como: "RECUSADO" | "FEITO", u: Usu
   const resp = limparObs(b.resposta);
   if (como === "RECUSADO" && !resp) throw new Erro("Escreva por que o estorno foi recusado: quem pediu vai ler no coletor.");
   db().prepare("UPDATE estorno_pedidos SET situacao = ?, resposta = ?, resolvido_por = ?, resolvido_em = ? WHERE id = ?").run(como, resp || null, u.nome, agora(), id);
-  evento(p.modulo === "producao" ? "producao" : p.tipo, p.ref, u, como === "RECUSADO" ? "RECUSOU O PEDIDO DE ESTORNO" : "MARCOU O ESTORNO COMO FEITO NO LIETO", resp || "");
+  evento(p.modulo === "producao" || p.modulo === "conferencia" ? p.modulo : p.tipo, p.ref, u, como === "RECUSADO" ? "RECUSOU O PEDIDO DE ESTORNO" : "MARCOU O ESTORNO COMO FEITO NO LIETO", resp || "");
 }

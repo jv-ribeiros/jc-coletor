@@ -9,6 +9,7 @@ import { cx, useConfirm, useToast } from "@/components/ui";
 import { bip, novoUid } from "@/components/movimentos";
 import { Observacao } from "@/components/observacao";
 import { BotaoG, Cabecalho, Esqueleto, Tela, useVoltarAparelho } from "@/components/coletor";
+import { usePode } from "@/components/topo";
 import { ApiErro, api, chave, fatorLido, fq, ls, r4, sessao, type Row } from "@/lib/client";
 
 export default function Pagina() { return <Suspense><Fila /></Suspense>; }
@@ -228,6 +229,7 @@ const naCegaZero = (c: Row) => c.status === "RECONTANDO";
 
 function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
   const voltarContagem = useVoltarAparelho(sair); // voltar do aparelho na contagem = volta para a fila, não para o início
+  const podeG = usePode()(["conferencia_gestao"]), [errado, setErrado] = useState(false), [motErr, setMotErr] = useState("");
   const [c, setC] = useState(inicial), [vistoAlt, setVistoAlt] = useState(() => ls.get<string>(`conf.alt.${inicial.id}`, "")), [fila, setFila] = useState<Leitura[]>([]), [off, setOff] = useState(false);
   const [sel, setSel] = useState(""), [tela, setTela] = useState<"contar" | "lista" | "teclado" | "volumes">("contar"), [num, setNum] = useState(""), [msg, setMsg] = useState<{ t: string; k: "" | "ok" | "er" }>({ t: "", k: "" });
   const [oc, setOc] = useState(false), [obs, setObs] = useState<string>(inicial.obs || ""), [busca, setBusca] = useState("");
@@ -300,13 +302,31 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
   }
   async function voltar() { setOc(true); try { setC(await api(`conferencia/${c.id}/voltar`, {})); } catch (e) { toast((e as Error).message, "erro"); } finally { setOc(false); } }
   const titulo = c.pedidos ? `Romaneio ${c.romaneio}` : `Pedido ${c.pedido}`;
+  async function estornarAqui() {
+    setOc(true);
+    try {
+      if (podeG) { const r = await api(`conferencia/${c.id}/estornar`, { motivo: motErr, depois: "reabrir" }); setC(r); setErrado(false); setTela("contar"); setMsg({ t: "Estornada: corrija e conclua de novo", k: "ok" }); }
+      else { await api(`conferencia/${c.id}/pedir-estorno`, { motivo: motErr }); setErrado(false); toast("Pedido enviado à gestão."); }
+    } catch (e) { toast((e as Error).message, "erro"); } finally { setOc(false); }
+  }
 
+  // "Conferiu errado?" (design/pages/conferencia-corte-estorno_v1.html): com a gestão da conferência, estorna e reabre com o contado;
+  // sem ela, pede o estorno para a gestão
+  if (fim && errado) return (
+    <Tela titulo="Conferiu errado?" sub={titulo} voltar={() => setErrado(false)}
+      rodape={<BotaoG disabled={!motErr.trim() || oc} onClick={estornarAqui}>{oc ? "Aguarde…" : podeG ? "Estornar e corrigir" : "Pedir estorno à gestão"}</BotaoG>}>
+      <div className="cxt">{podeG ? <>A conferência sai do Lieto, o PCP volta ao que era e ela volta para você <b>com o que já foi contado</b>. Corrija só o produto errado e conclua de novo.</>
+        : <>Você não tem a liberação para estornar. O pedido vai para a gestão, que estorna e devolve a conferência.</>}</div>
+      <textarea className="min-h-[110px] rounded-2xl bg-white p-3 text-[16px] outline-none" maxLength={300} value={motErr} onChange={(e) => setMotErr(e.target.value)} placeholder="O que aconteceu? Ex.: bipei a farinha no lugar da farofa" />
+    </Tela>
+  );
   if (fim) return (
     <Tela titulo={titulo} sub={c.cliente} voltar={sair} rodape={<BotaoG onClick={sair}>Próximo pedido</BotaoG>}>
       <div className="vazio">{c.aguarda ? <CloudOff className="!text-amber-600" /> : <Check />}<b>{c.aguarda ? "Esperando a gestão" : c.status === "CONFERIDA" ? "Conferido" : c.status}</b>
         {c.aguarda ? "Faltou produto. A gestão decide." : c.status === "CONFERIDA" ? (c.pedidos ? `${c.pedidos.length} pedido(s) gravados no Lieto.` : `Conferência nº ${c.numide} no Lieto.`) : ""}</div>
       {c.aguarda && <button className="bt2" disabled={oc} onClick={voltar}>Achei o produto: voltar a separar</button>}
       {c.status === "CONFERIDA" && c.impressao && <Adesivos pedidos={c.pedidos || [c.pedido]} inicial={c.impressao} />}
+      {["CONFERIDA", "ENCERRADA"].includes(c.status) && <button className="bt2" onClick={() => { setMotErr(""); setErrado(true); }}>Conferiu errado?</button>}
     </Tela>
   );
   if (tela === "volumes") return <Volumes pedidos={c.pedidos || [c.pedido]} voltar={() => setTela("contar")} concluir={(v) => fechar(v)} oc={oc} />;

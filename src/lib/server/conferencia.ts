@@ -13,8 +13,10 @@ import { adicionais, cods, fatores } from "./cadastro";
 import * as ddl from "./ddl";
 import { ve } from "./permissoes";
 import { Erro, agora, chave, evento, limparObs, obsErp, r4, type Usuario } from "./comum";
-import { comConexao, consultar, emTransacao, executar, hoje, iso, lerBlob, num, txt, type Conexao } from "./fb";
+import { comConexao, consultar, dataDe, emTransacao, executar, hoje, iso, lerBlob, num, txt, type Conexao } from "./fb";
 import { funcoes as funcoesImpressao } from "./impressao";
+import { aplicarCorte, anotarPedido, corteIntacto, desfazerCorte, planoCorte, type PlanoCorte } from "./corte";
+import { registrarPedido, resolverPedidos } from "./historico";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Ped = { pedido: number; itens: Record<string, number> };
@@ -152,7 +154,17 @@ export async function conferirVolume(rom: number, b: Row, u: Usuario) {
 
 // Por pedido, quem começa a separar marca DATSEP no PCP do Lieto (só se vazio). Banco fora do homologado: fica para o fim.
 async function marcarSeparando(pedido: number, id: number, u: Usuario) {
-  try { await ddl.exigir("conferencia"); await emTransacao((t) => executar(t, "update pedidos1 set datsep = ? where numdoc = ? and datsep is null", [hoje(), pedido])); }
+  try {
+    await ddl.exigir("conferencia");
+    const marcou = await emTransacao(async (t) => {
+      const p = (await consultar(t, "select datsep from pedidos1 where numdoc = ?", [pedido]))[0];
+      if (!p || p.DATSEP) return false;
+      await executar(t, "update pedidos1 set datsep = ? where numdoc = ? and datsep is null", [hoje(), pedido]);
+      return true;
+    });
+    // quem marcou o "separado" foi esta conferência: o estorno que devolve à fila limpa de novo
+    if (marcou) db().prepare("UPDATE conferencias SET antes = ? WHERE id = ?").run(JSON.stringify({ __sep: { [pedido]: true } }), id);
+  }
   catch (e) { evento("conferencia", id, u, "DATSEP FICA PARA O FIM", (e as Error).message); }
 }
 
@@ -169,7 +181,9 @@ function vista(c: Row & { itens: Item[] }, gestao = false) {
   const rec = c.status === "RECONTANDO", sep = separando(c);
   const itens = c.itens.filter((i) => gestao || !rec || i.numrec > 0).map((i) => ({ codpro: i.codpro, nompro: i.nompro, unipro: i.unipro, codigos: i.codigos, fatores: i.fatores || {}, contado: rec ? i.rec : i.con, ...(gestao || sep ? { qtd: i.qtd, local: i.local || "", falta: !!i.falta } : {}), ...(gestao ? { con: i.con, rec: i.rec, numrec: i.numrec } : {}) }));
   const ps = c.pedidos ? (JSON.parse(c.pedidos) as Ped[]).map((x) => x.pedido) : null;
-  return { pedidos: ps, id: c.id, pedido: c.pedido, romaneio: c.romaneio, cliente: c.cliente, status: c.status, modo: sep ? "SEPARACAO" : "CEGA", bipar: !sep || bipar(), aguarda: !!c.aguarda_em, erro: c.erro, usuario: c.usuario, numide: c.numide, criado_em: c.criado_em, fim_em: c.fim_em, obs: c.obs || "", obs_fim: c.obs_fim || "", alterado: c.alterado ? JSON.parse(c.alterado) : null, itens };
+  return { pedidos: ps, id: c.id, pedido: c.pedido, romaneio: c.romaneio, cliente: c.cliente, status: c.status, modo: sep ? "SEPARACAO" : "CEGA", bipar: !sep || bipar(), aguarda: !!c.aguarda_em, erro: c.erro, usuario: c.usuario, numide: c.numide, criado_em: c.criado_em, fim_em: c.fim_em, obs: c.obs || "", obs_fim: c.obs_fim || "", alterado: c.alterado ? JSON.parse(c.alterado) : null,
+    corte: gestao && c.corte ? (({ linhas, total }: PlanoCorte) => ({ linhas: linhas.map(({ linha: _l, ...x }) => x), total }))(JSON.parse(c.corte)) : null,
+    estornado: c.estornado_em ? { em: c.estornado_em, por: c.estornado_por, motivo: c.motivo_estorno } : null, itens };
 }
 export const obter = (id: number, gestao: boolean) => vista(ler(id), gestao);
 
@@ -371,7 +385,8 @@ export async function fechar(id: number, u: Usuario, obs?: unknown, vols?: unkno
   }
   return finalizar(id, u, "CONFERIDA", lerVolumes(c, vols));
 }
-export const encerrar = async (id: number, u: Usuario, obs?: unknown) => { await sincronizar(id, u); guardarObs(id, "obs_fim", obs); return finalizar(id, u, "ENCERRADA"); };
+// Encerrar com divergência = cortar o pedido no Lieto (motivo por produto). cortes = { codpro: motivo }.
+export const encerrar = async (id: number, u: Usuario, obs?: unknown, cortes?: unknown) => { await sincronizar(id, u); guardarObs(id, "obs_fim", obs); return finalizar(id, u, "ENCERRADA", undefined, (cortes && typeof cortes === "object" ? cortes : {}) as Record<string, string>); };
 function guardarObs(id: number, campo: "obs" | "obs_fim", obs: unknown) {
   if (obs !== undefined) db().prepare(`UPDATE conferencias SET ${campo} = ? WHERE id = ? AND status IN ('CONTANDO','RECONTANDO')`).run(limparObs(obs) || null, id);
 }
@@ -389,7 +404,7 @@ async function obsInterna(t: Conexao, pedido: number, texto: string) {
   return true;
 }
 
-async function finalizar(id: number, u: Usuario, como: "CONFERIDA" | "ENCERRADA", vols?: Record<string, number>) {
+async function finalizar(id: number, u: Usuario, como: "CONFERIDA" | "ENCERRADA", vols?: Record<string, number>, cortes?: Record<string, string>) {
   if (emAndamento.has(id)) throw new Erro("Já está gravando.");
   emAndamento.add(id);
   try {
@@ -418,6 +433,20 @@ async function finalizar(id: number, u: Usuario, como: "CONFERIDA" | "ENCERRADA"
       const ids: Record<string, number> = {}; for (const x of peds) ids[x.pedido] = ++n;
       db().prepare("UPDATE conferencias SET numides = ? WHERE id = ?").run(JSON.stringify(ids), id); // antes do commit: permite reconciliar
       const hora = agora().slice(11, 19), ini = new Date(Number(c.criado_em.slice(0, 4)), Number(c.criado_em.slice(5, 7)) - 1, Number(c.criado_em.slice(8, 10)));
+      // PCP como estava ANTES de gravar: o estorno devolve exatamente isto
+      const antesPcp: Record<string, Row> = {};
+      for (const x of peds) { const p = (await consultar(t, "select datsep, datcon, funcon, datadi, qntvol from pedidos1 where numdoc = ?", [x.pedido]))[0]; antesPcp[x.pedido] = { datsep: p?.DATSEP ? iso(p.DATSEP as Date) : null, datcon: p?.DATCON ? iso(p.DATCON as Date) : null, funcon: p?.FUNCON ?? null, datadi: p?.DATADI ? iso(p.DATADI as Date) : null, qntvol: num(p?.QNTVOL) }; }
+      // corte (encerrada, por pedido): o plano é feito aqui dentro, com o pedido travado na transação
+      let corte: PlanoCorte | null = null;
+      const fat = !ok && !rom ? (await consultar(t, "select sitdoc, datfat from pedidos1 where numdoc = ?", [c.pedido]))[0] : null;
+      if (!ok && !rom && fat && !fat.DATFAT && txt(fat.SITDOC) === "PED") { // pedido já faturado encerra sem corte: a nota já saiu
+        const fica = new Map(c.itens.map((i) => [i.codpro, { qtd: i.qtd, conferido: final(i), nompro: i.nompro, motivo: String(cortes?.[i.codpro] || "").trim().slice(0, 60) }]));
+        corte = await planoCorte(t, c.pedido, fica);
+        const sem = corte.linhas.filter((l) => !l.motivo);
+        if (sem.length) throw new Erro(`Escolha o motivo do corte de: ${sem.map((l) => l.nompro).join(", ")}.`, 428);
+      }
+      const sep = (c.antes ? JSON.parse(c.antes) : {}).__sep;
+      db().prepare("UPDATE conferencias SET antes = ?, corte = ? WHERE id = ?").run(JSON.stringify({ ...antesPcp, ...(sep ? { __sep: sep } : {}) }), corte?.linhas.length ? JSON.stringify(corte) : null, id);
       for (const x of peds) {
         const num1 = ids[x.pedido];
         await executar(t, "insert into conferencias1 (numide, numdoc, datdoc, hordoc, codfun, numped, numrom, datcon, horcon, codcon, datenc, horenc, codenc, volcon, nument) values (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 0)",
@@ -436,12 +465,15 @@ async function finalizar(id: number, u: Usuario, como: "CONFERIDA" | "ENCERRADA"
         // PCP do Lieto: separado (se vazio) e, conferido, DATCON/FUNCON e DATADI (se vazios) e os volumes
         if (ok) await executar(t, "update pedidos1 set datsep = coalesce(datsep, ?), funcon = case when datcon is null then ? else funcon end, datcon = coalesce(datcon, ?), datadi = coalesce(datadi, ?), qntvol = ? where numdoc = ?", [hoje(), u.codfun, hoje(), hoje(), vols![x.pedido], x.pedido]);
         else await executar(t, "update pedidos1 set datsep = ? where numdoc = ? and datsep is null", [hoje(), x.pedido]);
+        if (corte && corte.pedido === x.pedido) await aplicarCorte(t, corte, num1, u);
       }
       return ids;
     });
     const numide = Object.values(numides)[0];
     db().prepare("UPDATE conferencias SET status = ?, erro = NULL, numide = ?, fim_em = ?, fim_por = ? WHERE id = ?").run(como, numide, agora(), u.nome, id);
     evento("conferencia", id, u, como === "CONFERIDA" ? "CONFERIU" : "ENCERROU COM DIVERGÊNCIA", numides);
+    const ct = ler(id).corte ? JSON.parse(ler(id).corte) as PlanoCorte : null;
+    if (ct) evento("conferencia", id, u, "CORTOU O PEDIDO NO LIETO", ct.linhas.map((l) => `${l.codpro} ${l.antes} > ${l.depois} (${l.motivo})`).join("; "));
     if (soAqui.length) evento("conferencia", id, u, "OBSERVAÇÃO FICOU SÓ AQUI", soAqui.join(", "));
     return { ...obter(id, false), divergentes: 0 };
   } catch (e) {
@@ -532,4 +564,108 @@ export async function relatorio(q: URLSearchParams) {
       tempoMedio: fim.length ? Math.round(fim.reduce((s, c) => s + minutos(c.criado_em, c.fim_em), 0) / fim.length) : null },
     abertas: abertasL, faltas, ranking, conferentes,
   };
+}
+
+// ---------- motivos de corte (Sistema › Conferência) ----------
+const MOTIVOS_PADRAO = ["Falta de estoque", "Avaria", "Vencido / validade curta", "Cliente cancelou o item"];
+export function motivosCorte(): string[] {
+  const v = (db().prepare("SELECT valor FROM opcoes WHERE chave = 'conferencia.motivos_corte'").get() as Row | undefined)?.valor;
+  try { const l = v ? JSON.parse(v) : null; return Array.isArray(l) && l.length ? l : MOTIVOS_PADRAO; } catch { return MOTIVOS_PADRAO; }
+}
+export function salvarMotivosCorte(b: Row, u: Usuario) {
+  const l = [...new Set((Array.isArray(b.motivos) ? b.motivos : []).map((x: unknown) => String(x ?? "").trim().replace(/\s+/g, " ").slice(0, 40)).filter((x: string) => x && !/^outro/i.test(x)))] as string[];
+  if (!l.length) throw new Erro("Deixe ao menos um motivo.");
+  db().prepare("INSERT INTO opcoes (chave, valor) VALUES ('conferencia.motivos_corte', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").run(JSON.stringify(l));
+  evento("conferencia", "motivos", u, "ALTEROU MOTIVOS DE CORTE", l.join(", "));
+  return l;
+}
+
+// Prévia do corte para o diálogo de "Encerrar com divergência": o que sai, o total, o peso e as parcelas antes e depois
+export async function previaCorte(id: number, u: Usuario) {
+  await sincronizar(id, u);
+  const c = ler(id);
+  if (!["CONTANDO", "RECONTANDO"].includes(c.status)) throw new Erro("Conferência já finalizada.");
+  if (c.pedido == null) throw new Erro("Romaneio com divergência não encerra somado: cancele e confira por pedido.");
+  const fica = new Map(c.itens.map((i) => [i.codpro, { qtd: i.qtd, conferido: final(i), nompro: i.nompro }]));
+  const fat = await comConexao(async (t) => (await consultar(t, "select sitdoc, datfat from pedidos1 where numdoc = ?", [c.pedido]))[0]);
+  if (fat && (fat.DATFAT || txt(fat.SITDOC) !== "PED")) return { faturado: true, pedido: c.pedido, linhas: [], amais: [], motivos: motivosCorte() };
+  const p = await comConexao((t) => planoCorte(t, c.pedido, fica));
+  const un = new Map(c.itens.map((i) => [i.codpro, i.unipro]));
+  return { ...p, linhas: p.linhas.map(({ linha: _l, ...x }) => ({ ...x, unipro: un.get(x.codpro) || "" })), amais: p.amais.map((x) => ({ ...x, unipro: un.get(x.codpro) || "" })), motivos: motivosCorte() };
+}
+
+// ---------- estorno da conferência ----------
+// Apaga a conferência no Lieto, devolve o PCP ao que era antes de gravar e desfaz o corte (se o pedido não foi mexido depois).
+// Pedido faturado não estorna. Depois: "reabrir" (volta com o que foi contado, para corrigir só o errado) ou "fila" (do zero).
+const pedidosDe = (c: Row) => (c.pedido != null ? [Number(c.pedido)] : (JSON.parse(c.pedidos || "[]") as Ped[]).map((x) => x.pedido));
+const d10 = (v: unknown) => (v instanceof Date ? iso(v) : v ? String(v).slice(0, 10) : null);
+async function planoEstorno(t: Conexao, c: Row) {
+  const numides = (c.numides ? JSON.parse(c.numides) : {}) as Record<string, number>, antes = (c.antes ? JSON.parse(c.antes) : null) as Record<string, Row> | null;
+  const corte = c.corte ? JSON.parse(c.corte) as PlanoCorte : null;
+  const out: Row[] = [];
+  for (const pedido of pedidosDe(c)) {
+    const p = (await consultar(t, "select sitdoc, datfat, datsep, datcon, funcon, datadi, qntvol from pedidos1 where numdoc = ?", [pedido]))[0];
+    const h = await noLieto(t, pedido), nosso = numides[pedido];
+    let bloqueio = "";
+    if (!p) bloqueio = `O pedido ${pedido} não existe mais no Lieto.`;
+    else if (p.DATFAT || txt(p.SITDOC) !== "PED") bloqueio = `O pedido ${pedido} já foi faturado. Cancele ou devolva a nota no Lieto primeiro.`;
+    else if (!h || num(h.NUMIDE) !== nosso) bloqueio = `A conferência do pedido ${pedido} no Lieto não é esta (já foi apagada ou refeita lá).`;
+    const agoraP = { datsep: d10(p?.DATSEP), datcon: d10(p?.DATCON), funcon: p?.FUNCON ?? null, datadi: d10(p?.DATADI), qntvol: num(p?.QNTVOL) };
+    // antes gravado (1.2.37 em diante); conferência antiga: volta só o que foi gravado no dia por esta conferência
+    const fimDia = String(c.fim_em || "").slice(0, 10);
+    const volta = antes?.[pedido] ?? (c.status === "CONFERIDA" && agoraP.datcon === fimDia ? { ...agoraP, datcon: null, funcon: null, datadi: agoraP.datadi === fimDia ? null : agoraP.datadi } : agoraP);
+    const ct = corte && corte.pedido === pedido ? corte : null;
+    const corteAviso = ct && !bloqueio ? await corteIntacto(t, ct) : "";
+    out.push({ pedido, numConf: nosso, bloqueio, agora: agoraP, volta, sepFila: !!(antes as Row | null)?.__sep?.[pedido], corte: ct ? { linhas: ct.linhas.map(({ linha: _l, ...x }) => x), total: ct.total, desfaz: !corteAviso } : null, corteAviso, plano: ct });
+  }
+  return out;
+}
+export async function estornoInfo(id: number) {
+  const c = ler(id);
+  if (!["CONFERIDA", "ENCERRADA"].includes(c.status)) throw new Erro("Só estorna conferência terminada (conferida ou encerrada).");
+  const l = await comConexao((t) => planoEstorno(t, c));
+  const outra = pedidosDe(c).map((n) => abertaDe(n)).find(Boolean);
+  return { id, status: c.status, pedidos: l.map(({ plano: _p, ...x }) => x), podeReabrir: !outra, outra: outra ? `${outra.usuario} já abriu outra conferência deste pedido` : "" };
+}
+export async function estornar(id: number, b: Row, u: Usuario) {
+  const motivo = limparObs(b.motivo), depois = b.depois === "fila" ? "fila" : "reabrir";
+  if (!motivo) throw new Erro("Escreva o motivo do estorno.");
+  if (emAndamento.has(id)) throw new Erro("Já está gravando.");
+  emAndamento.add(id);
+  try {
+    await ddl.exigir("conferencia");
+    const c = ler(id);
+    if (!["CONFERIDA", "ENCERRADA"].includes(c.status)) throw new Erro("Só estorna conferência terminada (conferida ou encerrada).");
+    if (depois === "reabrir" && pedidosDe(c).some((n) => abertaDe(n))) throw new Erro("Já abriram outra conferência deste pedido: escolha devolver à fila.");
+    const feito = await emTransacao(async (t) => {
+      const l = await planoEstorno(t, c), bl = l.find((x) => x.bloqueio);
+      if (bl) throw new Erro(bl.bloqueio, 409);
+      const r: string[] = [];
+      for (const x of l) {
+        if (x.plano && !x.corteAviso) { await desfazerCorte(t, x.plano, x.numConf, motivo, u); r.push(`corte desfeito no pedido ${x.pedido}`); }
+        else if (x.plano) r.push(`corte NÃO desfeito no pedido ${x.pedido}: ${x.corteAviso}`);
+        await executar(t, "delete from conferencias where idecon = ?", [x.numConf]);
+        await executar(t, "delete from conferencias1 where numide = ?", [x.numConf]);
+        const v: Row = { ...(x.volta as Row), ...(depois === "fila" && x.sepFila ? { datsep: null } : {}) }; // devolvida à fila: o "separado" que a conferência marcou sai
+        await consultar(t, "update pedidos1 set datsep = ?, datcon = ?, funcon = ?, datadi = ?, qntvol = ? where numdoc = ?",
+          [v.datsep ? dataDe(v.datsep) : null, v.datcon ? dataDe(v.datcon) : null, v.funcon ?? null, v.datadi ? dataDe(v.datadi) : null, num(v.qntvol), x.pedido]);
+        await anotarPedido(t, x.pedido, obsErp(`ESTORNO DA CONFERENCIA ${x.numConf} (${u.nome}): ${motivo}`, 500));
+      }
+      return r;
+    });
+    const quando = agora();
+    if (depois === "reabrir") {
+      const st = c.itens.some((i) => i.numrec > 0) ? "RECONTANDO" : "CONTANDO";
+      db().prepare(`UPDATE conferencias SET status = ?, numide = NULL, numides = NULL, fim_em = NULL, fim_por = NULL, erro = NULL, aguarda_em = NULL, obs_fim = NULL,
+        antes = NULL, corte = NULL, estornado_em = ?, estornado_por = ?, motivo_estorno = ? WHERE id = ?`).run(st, quando, u.nome, motivo, id);
+    } else db().prepare("UPDATE conferencias SET status = 'ESTORNADA', estornado_em = ?, estornado_por = ?, motivo_estorno = ? WHERE id = ?").run(quando, u.nome, motivo, id);
+    evento("conferencia", id, u, depois === "reabrir" ? "ESTORNOU E REABRIU" : "ESTORNOU (PEDIDO VOLTOU PARA A FILA)", [motivo, ...feito].join(" | "));
+    resolverPedidos("conferencia", id, u);
+    return { ...obter(id, false), estorno: feito };
+  } finally { emAndamento.delete(id); }
+}
+export function pedirEstorno(id: number, b: Row, u: Usuario) {
+  const c = ler(id);
+  if (!["CONFERIDA", "ENCERRADA"].includes(c.status)) throw new Erro("Só pede estorno de conferência terminada.");
+  return registrarPedido("conferencia", "conferencia", id, `${c.pedido ? `Pedido ${c.pedido}` : `Romaneio ${c.romaneio}`} · ${c.cliente || ""}`, b.motivo, u);
 }

@@ -139,7 +139,7 @@ const COLUNAS = ["ALTER TABLE api_pedidos ADD COLUMN nfe TEXT", "ALTER TABLE api
       "CREATE UNIQUE INDEX IF NOT EXISTS ux_fixa_pendente ON inventarios (fixa_id) WHERE etapa = 'PROGRAMADO' AND fixa_id IS NOT NULL", "ALTER TABLE xmls ADD COLUMN no_lieto TEXT", "ALTER TABLE impressoras ADD COLUMN modelo TEXT",
       "ALTER TABLE itens ADD COLUMN separado REAL", "ALTER TABLE inventarios ADD COLUMN separados TEXT",
       "ALTER TABLE tarefas ADD COLUMN avisado_em TEXT", "ALTER TABLE tarefas ADD COLUMN reavisado_em TEXT",
-      "ALTER TABLE api_pedidos ADD COLUMN revisar INTEGER NOT NULL DEFAULT 0", "ALTER TABLE api_pedidos ADD COLUMN estornado_em TEXT", "ALTER TABLE api_pedidos ADD COLUMN estornado_por TEXT", "ALTER TABLE conferencias ADD COLUMN alterado TEXT"];
+      "ALTER TABLE api_pedidos ADD COLUMN revisar INTEGER NOT NULL DEFAULT 0", "ALTER TABLE api_pedidos ADD COLUMN estornado_em TEXT", "ALTER TABLE api_pedidos ADD COLUMN estornado_por TEXT", "ALTER TABLE conferencias ADD COLUMN alterado TEXT", "ALTER TABLE conferencias ADD COLUMN antes TEXT", "ALTER TABLE conferencias ADD COLUMN corte TEXT", "ALTER TABLE conferencias ADD COLUMN estornado_em TEXT", "ALTER TABLE conferencias ADD COLUMN estornado_por TEXT", "ALTER TABLE conferencias ADD COLUMN motivo_estorno TEXT"];
 
 const g = globalThis as unknown as { __invDb?: DatabaseSync; __invSchema?: string };
 export function db(): DatabaseSync {

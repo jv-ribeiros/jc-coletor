@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Topo } from "@/components/topo";
 import { Abas, Badge, Button, Card, Carregando, Gaveta, cx, inputCls, useConfirm, usePaginacao, useToast } from "@/components/ui";
 import { Observacao } from "@/components/observacao";
+import { CorteFeito, DialogoCorte, DialogoEstorno } from "@/components/corte-estorno";
+import { FaixaPedidos, PedidoNoDetalhe, usePedidosEstorno } from "@/components/pedidos-estorno";
 import { api, fdata, fq, type Row } from "@/lib/client";
 
 type Aba = "abertas" | "faltas" | "conferentes" | "historico";
@@ -13,7 +15,7 @@ const diaDe = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.
 const menos = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return diaDe(d); };
 const fmin = (m?: number | null) => (m == null ? "—" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${pad(m % 60)}`);
 const hora = (s?: string | null) => (s ? s.slice(11, 16) : "—");
-const SIT: Record<string, [string, string]> = { CONTANDO: ["CONTAGEM", "Contando"], RECONTANDO: ["RECONTAGEM", "Reconferência"], CONFERIDA: ["LANCADA", "Conferida"], ENCERRADA: ["ENCERRADO", "Encerrada"], CANCELADA: ["CANCELADO", "Cancelada"] };
+const SIT: Record<string, [string, string]> = { CONTANDO: ["CONTAGEM", "Contando"], RECONTANDO: ["RECONTAGEM", "Reconferência"], CONFERIDA: ["LANCADA", "Conferida"], ENCERRADA: ["ENCERRADO", "Encerrada"], CANCELADA: ["CANCELADO", "Cancelada"], ESTORNADA: ["CANCELADO", "Estornada"] };
 const nomePed = (x: Row) => x.pedido ?? `Romaneio ${x.romaneio}`;
 const th = "whitespace-nowrap px-4 py-2.5 font-medium", td = "whitespace-nowrap px-4 py-2.5", tdn = td + " text-right tabular";
 
@@ -26,11 +28,13 @@ export default function Pagina() {
     api<Row[]>(`conferencia/historico?${q}`).then(setHist).catch((e) => toast(e.message, "erro"));
   }, [de, ate, toast]);
   useEffect(() => { ler(); const t = setInterval(ler, 15_000); return () => clearInterval(t); }, [ler]);
+  const pe = usePedidosEstorno("conferencia");
   const atalho = (n: number) => { setDe(menos(n)); setAte(menos(0)); };
   const ativo = (n: number) => de === menos(n) && ate === menos(0);
   const n = r?.numeros;
   return (
     <><Topo /><main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6">
+      <FaixaPedidos l={pe.l} abrir={(p) => setSel(p.ref)} />
       <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-semibold">Conferência de expedição</h1>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <div className="inline-flex overflow-hidden rounded-lg border border-line bg-white">{[[0, "Hoje"], [6, "7 dias"], [29, "30 dias"]].map(([d, t]) => <button key={t} onClick={() => atalho(Number(d))} className={cx("px-3.5 py-2 text-[13px]", ativo(Number(d)) ? "bg-brand-50 font-semibold text-ink" : "text-muted hover:text-ink")}>{t}</button>)}</div>
@@ -57,7 +61,7 @@ export default function Pagina() {
           : aba === "conferentes" ? <Conferentes l={r.conferentes} />
           : <Historico l={hist} abrir={setSel} />}
       </Card>
-      <Gaveta aberto={!!sel} onClose={() => setSel(null)}>{sel && <Detalhe key={sel} id={sel} mudou={ler} />}</Gaveta>
+      <Gaveta aberto={!!sel} onClose={() => setSel(null)}>{sel && <Detalhe key={sel} id={sel} mudou={() => { ler(); pe.ler(); }} pedido={pe.l.find((p) => p.ref === sel)} />}</Gaveta>
     </main></>
   );
 }
@@ -152,7 +156,8 @@ function Historico({ l, abrir }: { l: Row[] | null; abrir: (id: number) => void 
   </>);
 }
 
-function Detalhe({ id, mudou }: { id: number; mudou: () => void }) {
+function Detalhe({ id, mudou, pedido }: { id: number; mudou: () => void; pedido?: Row }) {
+  const [dlg, setDlg] = useState<"" | "corte" | "estorno">("");
   const [d, setD] = useState<Row | null>(null), [obs, setObs] = useState(""), [b, setB] = useState(""), [so, setSo] = useState(false), toast = useToast(), { confirmar, dialogo } = useConfirm();
   const ler = useCallback(() => api(`conferencia/${id}/gestao`).then(setD).catch((e) => toast(e.message, "erro")), [id, toast]);
   useEffect(() => { ler(); }, [ler]);
@@ -172,9 +177,14 @@ function Detalhe({ id, mudou }: { id: number; mudou: () => void }) {
       <table className="w-full text-[13px]"><thead className="text-left text-[12px] text-muted"><tr className="border-b border-line"><th className="py-2 pr-3">Código</th><th>Produto</th><th className="text-right">Pedido</th><th className="text-right">Contagem</th><th className="text-right">Reconf.</th></tr></thead>
         <tbody>{itens.map((i: Row) => <tr key={i.codpro} className={"border-b border-line " + (i.fim !== i.qtd ? "bg-rose-50" : "")}><td className="py-2 pr-3 tabular">{i.codpro}</td><td>{i.nompro}</td><td className="text-right tabular">{fq(i.qtd)}</td><td className="text-right tabular">{fq(i.con)}</td><td className="text-right tabular">{i.numrec > 0 ? fq(i.rec) : "—"}</td></tr>)}</tbody></table>
       {!f.length && <p className="text-center text-muted">Nenhum item com esse filtro.</p>}{controles}
+      <PedidoNoDetalhe p={pedido} mudou={() => { ler(); mudou(); }} />
+      {d.corte && <CorteFeito corte={d.corte} />}
+      {d.estornado && <p className="rounded-lg bg-slate-50 p-3 text-[13px]"><b>Estornada</b> por {d.estornado.por} em {fdata(d.estornado.em)}: {d.estornado.motivo}{viva ? " · reaberta com o que foi contado" : ""}</p>}
       {d.obs && <p className="whitespace-pre-wrap"><b>Observação</b><br />{d.obs}</p>}
       {d.obs_fim && <p className="whitespace-pre-wrap"><b>Observação do encerramento ou cancelamento</b><br />{d.obs_fim}</p>}
       <Observacao nome="Observação do encerramento ou cancelamento" valor={obs} mudar={setObs} off={!viva} />
-      <div className="flex gap-2"><Button variant="dark" disabled={!viva || !!d.pedidos} title={!viva ? "Conferência já terminada" : d.pedidos ? "Romaneio com divergência: cancele e confira por pedido" : ""} onClick={() => acao("encerrar", "Encerrar com divergência?", "Grava no Lieto como encerrada, sem marcar como conferida.")}>Encerrar com divergência</Button><Button variant="danger" disabled={!viva} title={!viva ? "Conferência já terminada" : ""} onClick={() => acao("cancelar", "Cancelar conferência?", "A contagem é descartada e o pedido volta para a fila.")}>Cancelar</Button></div>{dialogo}</div>
+      <div className="flex gap-2"><Button variant="dark" disabled={!viva || !!d.pedidos} title={!viva ? "Conferência já terminada" : d.pedidos ? "Romaneio com divergência: cancele e confira por pedido" : ""} onClick={() => setDlg("corte")}>Encerrar com divergência</Button><Button variant="danger" disabled={!viva} title={!viva ? "Conferência já terminada" : ""} onClick={() => acao("cancelar", "Cancelar conferência?", "A contagem é descartada e o pedido volta para a fila.")}>Cancelar</Button>{["CONFERIDA", "ENCERRADA"].includes(d.status) && <Button variant="danger" onClick={() => setDlg("estorno")}>Estornar conferência</Button>}</div>{dialogo}
+      <DialogoCorte id={id} aberto={dlg === "corte"} obs={obs} fechar={() => setDlg("")} feito={() => { setDlg(""); ler(); mudou(); }} />
+      <DialogoEstorno id={id} aberto={dlg === "estorno"} fechar={() => setDlg("")} feito={() => { setDlg(""); ler(); mudou(); }} /></div>
   );
 }

@@ -7,7 +7,7 @@ import { Undo2 } from "lucide-react";
 import { Button, inputCls, useToast } from "@/components/ui";
 import { api, fdata, type Row } from "@/lib/client";
 
-const NOME: Record<string, string> = { producao: "Produção", perda: "Perdas", transferencia: "Transferência", transformacao: "Transformação", retorno: "Retorno", kit: "Kit" };
+const NOME: Record<string, string> = { producao: "Produção", perda: "Perdas", transferencia: "Transferência", transformacao: "Transformação", retorno: "Retorno", kit: "Kit", conferencia: "Conferência" };
 
 export function usePedidosEstorno(tipos: string) {
   const [l, setL] = useState<Row[]>([]);
@@ -42,7 +42,7 @@ export function PedidoNoDetalhe({ p, manual, mudou }: { p?: Row; manual?: string
     <div className="rounded-xl bg-amber-50 p-4 text-sm ring-1 ring-amber-200">
       <b className="text-amber-900">Estorno pedido no coletor</b>
       <p className="mt-1"><b>{p.usuario}</b> · {fdata(p.em)}<br />{p.motivo}</p>
-      <p className="mt-2 text-[12px] text-muted">{manual ? `${manual} Depois marque aqui.` : "Estornar ou cancelar abaixo fecha o pedido."}</p>
+      <p className="mt-2 text-[12px] text-muted">{manual ? `${manual} Depois marque aqui.` : "Estornar ou cancelar fecha o pedido."}</p>
       {recusando ? <div className="mt-3 flex gap-2"><input autoFocus className={inputCls} placeholder="Por que não estornar (quem pediu vai ler)" value={resp} onChange={(e) => setResp(e.target.value)} />
         <Button variant="danger" disabled={!resp.trim()} loading={oc} onClick={() => responder("recusar")}>Recusar</Button></div>
         : <div className="mt-3 flex flex-wrap gap-2">

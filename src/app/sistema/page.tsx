@@ -3,16 +3,17 @@ import { useCallback, useEffect, useState } from "react";
 import { CircleAlert, CircleCheck, Database, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { EmpresasRotina } from "@/components/empresas-rotina";
 import { ModoConferencia } from "@/components/modo-conferencia";
+import { MotivosCorte } from "@/components/corte-estorno";
 import { InventarioSistema } from "@/components/inventario-sistema";
 import { RecebimentoSistema } from "@/components/recebimento-sistema";
 import { ImpressorasSistema } from "@/components/impressoras-sistema";
-import { Topo } from "@/components/topo";
+import { Topo, usePode } from "@/components/topo";
 import { Badge, Button, Card, Carregando, cx, useConfirm, useToast } from "@/components/ui";
 import { api, fdata, sessao, type Row } from "@/lib/client";
 
 export default function Sistema() {
   const [s, setS] = useState<Row | null>(null), [ocupado, setOcupado] = useState(false), [eventos, setEventos] = useState<Row[]>([]);
-  const [admin, setAdmin] = useState(false);
+  const [admin, setAdmin] = useState(false), pode = usePode();
   const toast = useToast(), { confirmar, dialogo } = useConfirm();
   const carregar = useCallback(async (agora = false) => {
     setOcupado(true);
@@ -41,6 +42,7 @@ export default function Sistema() {
         <h1 className="text-2xl font-semibold tracking-tight">Sistema</h1>
         <EmpresasRotina admin={admin} />
         <ModoConferencia admin={admin} />
+        <MotivosCorte pode={admin || pode(["conferencia_gestao"])} />
         <InventarioSistema admin={admin} />
         <RecebimentoSistema admin={admin} />
         <ImpressorasSistema admin={admin} />
