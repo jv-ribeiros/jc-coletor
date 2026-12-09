@@ -12,7 +12,11 @@ let guardado: Prompt | null = null;
 const avisar = () => window.dispatchEvent(new Event("instalar"));
 const instalado = () => matchMedia("(display-mode: fullscreen)").matches && !document.fullscreenElement || matchMedia("(display-mode: standalone)").matches;
 
-async function entrar() { try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: "hide" }); } catch { /* aparelho não permite */ } }
+// O coletor é sempre em pé. O Android só deixa a página travar a rotação no app instalado ou em tela cheia: tenta em todo toque,
+// ao entrar em tela cheia e ao voltar para o app (no navegador comum ele recusa calado e quem manda é a rotação automática do aparelho).
+type Orientacao = ScreenOrientation & { lock?: (o: string) => Promise<void> };
+export const travarEmPe = () => { try { (screen.orientation as Orientacao)?.lock?.("portrait")?.catch(() => {}); } catch { /* */ } };
+async function entrar() { try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: "hide" }); } catch { /* aparelho não permite */ } travarEmPe(); }
 async function saindo() { try { if (document.fullscreenElement) await document.exitFullscreen(); } catch { /* */ } }
 
 // Montado uma vez no Acesso; age só dentro do coletor.
@@ -24,11 +28,13 @@ export function TelaCheia({ ativo }: { ativo: boolean }) {
     return () => { window.removeEventListener("beforeinstallprompt", f); window.removeEventListener("appinstalled", g); };
   }, []);
   useEffect(() => {
-    if (!ativo) { saindo(); return; }
-    const f = (e: Event) => { if ((e.target as Element | null)?.closest?.("[data-semcheia]")) return; if (ls.get("telacheia2", false)) entrar(); };
+    if (!ativo) { saindo(); try { screen.orientation?.unlock?.(); } catch { /* */ } return; }
+    const f = (e: Event) => { travarEmPe(); if ((e.target as Element | null)?.closest?.("[data-semcheia]")) return; if (ls.get("telacheia2", false)) entrar(); };
+    const v = () => { if (document.visibilityState === "visible") travarEmPe(); };
+    travarEmPe();
     // a cada toque: se o teclado, um alerta ou o botão voltar tirou da tela cheia, ela volta no próximo toque
-    document.addEventListener("click", f, true);
-    return () => document.removeEventListener("click", f, true);
+    document.addEventListener("click", f, true); document.addEventListener("fullscreenchange", travarEmPe); document.addEventListener("visibilitychange", v);
+    return () => { document.removeEventListener("click", f, true); document.removeEventListener("fullscreenchange", travarEmPe); document.removeEventListener("visibilitychange", v); };
   }, [ativo]);
   return null;
 }

@@ -6,7 +6,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, History, RefreshCw, ScanBarcode, Search } from "lucide-react";
-import { Cabecalho, campoCol } from "@/components/coletor";
+import { Cabecalho, campoCol, useVoltarAparelho } from "@/components/coletor";
 import { cx, useToast } from "@/components/ui";
 import { api, fq, r4, sessao, type Row } from "@/lib/client";
 
@@ -101,13 +101,13 @@ export function Historico({ tipo, ativo, lancarMais, extraFicha }: { tipo: TipoH
 
 // ---------- ficha ----------
 function Ficha({ x, todos, fechar, mudou, lancarMais, extra }: { x: Row; todos: Row[]; fechar: () => void; mudou: () => void; lancarMais?: (x: Row) => void; extra?: React.ReactNode }) {
-  const [pedir, setPedir] = useState(false), pe = x.estornoPedido as Row | null, aberto = pe?.situacao === "PENDENTE";
+  const [pedir, setPedir] = useState(false), pe = x.estornoPedido as Row | null, aberto = pe?.situacao === "PENDENTE", volta = useVoltarAparelho(fechar);
   const cods = new Set((x.itens as Row[]).map((i) => i.codpro));
   const outros = todos.filter((y) => y.id !== x.id && !fora(y) && y.criado_em.slice(0, 10) === x.criado_em.slice(0, 10) && (y.itens as Row[]).some((i) => cods.has(i.codpro)));
   const motivoNao = fora(x) ? "Este lançamento já foi cancelado ou estornado." : aberto ? "Já há um pedido de estorno aguardando a gestão." : "";
   return (
     <div className="fixed inset-0 z-40 mx-auto flex max-w-[560px] flex-col bg-canvas">
-      <Cabecalho titulo="Lançamento" sub={`${NOME_T[x.tipo as TipoH]} · ${x.criado_em.slice(8, 10)}/${x.criado_em.slice(5, 7)} ${x.criado_em.slice(11, 16)}`} esq={<button onClick={fechar} className="ic" aria-label="Voltar"><ChevronLeft /></button>} />
+      <Cabecalho titulo="Lançamento" sub={`${NOME_T[x.tipo as TipoH]} · ${x.criado_em.slice(8, 10)}/${x.criado_em.slice(5, 7)} ${x.criado_em.slice(11, 16)}`} esq={<button onClick={volta} className="ic" aria-label="Voltar"><ChevronLeft /></button>} />
       <main className="corpo">
         <div className="cx">
           {x.tipo === "perda" && <h3>Motivo: {motivo(x)}</h3>}
@@ -146,6 +146,7 @@ function Ficha({ x, todos, fechar, mudou, lancarMais, extra }: { x: Row; todos: 
 
 function PedirEstorno({ x, fechar, feito }: { x: Row; fechar: () => void; feito: () => void }) {
   const [m, setM] = useState(""), [oc, setOc] = useState(false), [erro, setErro] = useState(""), toast = useToast();
+  useVoltarAparelho(fechar);
   async function enviar() {
     setOc(true); setErro("");
     try { await api(`coletor/historico/${x.tipo}/${x.id}/estorno`, { motivo: m }); toast("Pedido enviado à gestão."); feito(); } catch (e) { setErro((e as Error).message); } finally { setOc(false); }
@@ -201,9 +202,10 @@ export function TelaComHistorico({ titulo, tipo, form }: { titulo: string; tipo:
   const [aba, setAba] = useState<"lancar" | "hist">("lancar"), [visto, setVisto] = useState(false), [ini, setIni] = useState<{ k: number; x: Row } | null>(null);
   const { conferir, dialogo } = useRepetido(tipo, () => mudar("hist"));
   const mudar = (a: "lancar" | "hist") => { setAba(a); if (a === "hist") setVisto(true); };
+  const volta = useVoltarAparelho(aba === "hist" ? () => setAba("lancar") : undefined); // Histórico -> Lançar, depois o início
   return (
     <div className="tela">
-      <Cabecalho titulo={titulo} sub={aba === "hist" ? "Histórico" : undefined} esq={<Link href="/coletor" className="ic" aria-label="Voltar"><ChevronLeft /></Link>} />
+      <Cabecalho titulo={titulo} sub={aba === "hist" ? "Histórico" : undefined} esq={aba === "hist" ? <button onClick={volta} className="ic" aria-label="Voltar"><ChevronLeft /></button> : <Link href="/coletor" className="ic" aria-label="Voltar"><ChevronLeft /></Link>} />
       <main className="corpo">
         <div key={ini?.k} className={cx(aba !== "lancar" && "hidden")}>{form({ inicial: ini?.x, antes: conferir })}</div>
         {visto && <div className={cx("flex flex-col gap-3", aba !== "hist" && "hidden")}><Historico tipo={tipo} ativo={aba === "hist"} lancarMais={(x) => { setIni({ k: Date.now(), x }); setAba("lancar"); }} /></div>}

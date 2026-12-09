@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { sair } from "@/components/acesso";
 import { Button, cx } from "@/components/ui";
-import { Campo, campoCol } from "@/components/coletor";
+import { Campo, campoCol, useVoltarAparelho } from "@/components/coletor";
 import { Observacao } from "@/components/observacao";
 import { usePode } from "@/components/topo";
 import { FinalizarEtapa } from "@/components/finalizar-etapa";
@@ -163,6 +163,7 @@ function App({ invId, trocar }: { invId: number; trocar: (i: number | null) => v
   const [palete, setPalete] = useState<null | { p: string; c: string; l: string }>(null), [campoPal, setCampoPal] = useState<"p" | "c" | "l">("p");
   const virgem = useRef(true); // 1ª tecla num campo do palete substitui o valor sugerido
   const [aviso, setAviso] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
+  const voltarAp = useVoltarAparelho(() => voltarInv());
   const [fila, setFila] = useState<Leitura[]>([]), [rejeitadas, setRejeitadas] = useState<Leitura[]>([]), [minhas, setMinhas] = useState<Row[]>([]);
   const [lista, setLista] = useState<Row[] | null>(null);
   const [exigirLocal, setExigirLocal] = useState(false);
@@ -339,6 +340,8 @@ function App({ invId, trocar }: { invId: number; trocar: (i: number | null) => v
   const vTotal = r4(total(expr) * (prod?.fator || 1)), ts = termos(expr);
   const corEtapa = ["bg-slate-500", "bg-sky-500", "bg-amber-500", "bg-rose-500"][cat?.etapaNum ?? 0];
   // Trocar de inventário (ou abrir avulso / começar programado): leituras não enviadas ficam guardadas e vão quando voltar a ele.
+  // voltar (seta e aparelho): produto aberto -> fecha; outra aba -> Contar; Contar -> escolha do inventário. Nunca direto ao início.
+  const voltarInv = () => { if (prod) fecharProduto(); else if (aba !== "contar") irPara("contar"); else trocarAgora(); };
   const trocarAgora = () => { if (expr && !confirm("Há uma quantidade digitada e não gravada. Trocar mesmo assim?")) return; if (pend.length && !confirm(`${pend.length} leitura(s) deste inventário ainda não foram enviadas. Elas ficam guardadas e são enviadas quando você voltar a ele. Trocar?`)) return; trocar(null); };
   const salvarLocal = (l: string) => { const v = l.trim().toUpperCase(); if (exigirLocal && !v) return erro("Informe o local."); setLocal(v); ls.set("local", v); setEditLocal(false); setAviso(null); };
 
@@ -347,7 +350,7 @@ function App({ invId, trocar }: { invId: number; trocar: (i: number | null) => v
       {/* ---------- topo ---------- */}
       <header className="z-20 shrink-0 px-3 py-2.5">
         <div className="flex items-center gap-2">
-          <Link href="/coletor" aria-label="Voltar ao menu" onClick={(e) => { if (expr && !confirm("Há uma quantidade digitada e não gravada. Sair mesmo assim?")) e.preventDefault(); }} className="ic"><ArrowLeft className="size-5" /></Link>
+          <button aria-label="Voltar" onClick={voltarAp} className="ic"><ArrowLeft className="size-5" /></button>
           <button onClick={() => trocarAgora()} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
             <span className="min-w-0"><span className="block truncate text-[15px] font-semibold">{cat ? cat.descricao : "Carregando…"}</span>
               <span className="block text-[13px] text-muted">{op}{bipagem && cat?.etapaNum !== 3 ? " · bipagem +1" : ""}</span></span>

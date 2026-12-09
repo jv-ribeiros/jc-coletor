@@ -7,7 +7,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { ChevronRight, Factory, PackageCheck, Printer, Search, Tags, TriangleAlert } from "lucide-react";
+import { ChevronRight, Factory, PackageCheck, Printer, Search, Tags, TriangleAlert, Warehouse } from "lucide-react";
 import { Esqueleto, Tela } from "@/components/coletor";
 import { usePode } from "@/components/topo";
 import { cx } from "@/components/ui";
@@ -20,11 +20,12 @@ const ABAS: Record<string, string> = { volume: "Volume", producao: "Produção",
 function Etiquetas() {
   const aba = useSearchParams().get("aba") || "", router = useRouter(), pode = usePode();
   const ir = (a: string) => router.push(a ? `/coletor/etiquetas?aba=${a}` : "/coletor/etiquetas");
+  const lista = () => (window.history.length > 2 ? router.back() : router.replace("/coletor/etiquetas"));
   const ok = { volume: pode(["conferencia", "conferencia_gestao"]), producao: pode(["producao", "producao_gestao"]), recebimento: pode(["recebimento", "recebimento_gestao"]) };
 
-  if (aba === "volume") return <Tela titulo="Volume" sub="Adesivo do pedido na Zebra" voltar={() => ir("")}><Volume /></Tela>;
-  if (aba === "producao") return <Tela titulo="Produção" sub="Escolha o apontamento" voltar={() => ir("")}><Producao /></Tela>;
-  if (aba === "recebimento") return <Tela titulo="Recebimento" sub="Escolha o recebimento" voltar={() => ir("")}><Recebimento /></Tela>;
+  if (aba === "volume") return <Tela titulo="Volume" sub="Adesivo do pedido na Zebra" voltar={lista}><Volume /></Tela>;
+  if (aba === "producao") return <Tela titulo="Produção" sub="Escolha o apontamento" voltar={lista}><Producao /></Tela>;
+  if (aba === "recebimento") return <Tela titulo="Recebimento" sub="Escolha o recebimento" voltar={lista}><Recebimento /></Tela>;
   const op = (k: keyof typeof ok, Ic: typeof Tags, sub: string, motivo: string) => (
     <button key={k} className="linha" disabled={!ok[k]} onClick={() => ir(k)}>
       <Ic className="size-8 shrink-0" strokeWidth={1.8} /><div><b>{ABAS[k]}</b><small>{ok[k] ? sub : motivo}</small></div><ChevronRight />
@@ -34,6 +35,10 @@ function Etiquetas() {
       {op("volume", Tags, "Adesivo do pedido na Zebra · todos ou alguns", "Precisa da liberação da Conferência")}
       {op("producao", Factory, "Folhas dos paletes do apontamento", "Precisa da liberação da Produção")}
       {op("recebimento", PackageCheck, "Folhas dos paletes do que chegou", "Precisa da liberação do Recebimento")}
+      {/* armazenamento avulso: qualquer produto, sem produção nem recebimento por trás; mesma liberação da impressão de palete */}
+      <button className="linha" disabled={!ok.producao && !ok.recebimento} onClick={() => router.push("/coletor/etiquetas/avulso")}>
+        <Warehouse className="size-8 shrink-0" strokeWidth={1.8} /><div><b>Armazenamento avulso</b><small>{ok.producao || ok.recebimento ? "Palete de qualquer produto · escolha e imprima" : "Precisa da liberação da Produção ou do Recebimento"}</small></div><ChevronRight />
+      </button>
     </Tela>
   );
 }
@@ -65,9 +70,9 @@ function Volume() {
   }
   async function imprimir(volumes?: number[]) {
     setOc(true);
-    try { setR(await api("conferencia/adesivos", { pedidos: [p!.pedido], volumes, total })); setEsc(null); } catch (e) { setR({ ok: false, erro: (e as Error).message }); } finally { setOc(false); }
+    try { const x = await api("conferencia/adesivos", { pedidos: [p!.pedido], volumes, total }); setR(x); setEsc(null); if (x.ok && !x.avisoVolumes) setP((y) => y && { ...y, volumes: total }); } catch (e) { setR({ ok: false, erro: (e as Error).message }); } finally { setOc(false); }
   }
-  // a quantidade de volumes vem do Lieto (a da conferência), mas dá para trocar aqui: muda só o adesivo, o Lieto fica como está
+  // a quantidade de volumes vem do Lieto; trocar aqui e imprimir grava a nova quantidade no pedido (mesmo com a conferência aberta)
   const total = tot, doLieto = Number(p?.volumes) || 0;
   const mudarTot = (n: number) => { setTot(Math.min(999, Math.max(1, n))); setEsc(null); setR(null); };
   return <>
@@ -85,9 +90,9 @@ function Volume() {
         <input className="text-center text-[26px] font-bold rounded-[18px] bg-white" inputMode="numeric" value={total} onFocus={(e) => e.target.select()} onChange={(e) => mudarTot(Number(e.target.value.replace(/\D/g, "")) || 1)} />
         <button onClick={() => mudarTot(total + 1)} aria-label="Mais um">+</button>
       </div>
-      {total !== doLieto && <small className="block px-1 text-[14px] text-[var(--color-muted)]">{doLieto ? `No Lieto são ${doLieto}.` : ""} Os adesivos saem de 1/{total} a {total}/{total}; o Lieto não muda.</small>}
+      {total !== doLieto && <small className="block px-1 text-[14px] text-[var(--color-muted)]">{doLieto ? `No Lieto são ${doLieto}.` : ""} Ao imprimir, o pedido passa a ter {total} {total === 1 ? "volume" : "volumes"} no Lieto.</small>}
       {r && (r.ok
-        ? <div className="im sa"><div><Printer /><div><b>{r.n} {r.n === 1 ? "adesivo enviado" : "adesivos enviados"}</b><small>{r.impressora}</small></div></div></div>
+        ? <div className="im sa"><div><Printer /><div><b>{r.n} {r.n === 1 ? "adesivo enviado" : "adesivos enviados"}</b><small>{r.impressora}{r.avisoVolumes ? "" : ` · ${total} ${total === 1 ? "volume registrado" : "volumes registrados"} no pedido`}</small></div></div>{r.avisoVolumes && <small className="text-[#7a5200]">Os volumes não foram gravados no Lieto: {r.avisoVolumes}</small>}</div>
         : <div className="im am"><div><TriangleAlert /><div><b>Os adesivos não saíram</b><small>{r.erro}</small></div></div></div>)}
       {esc ? <>
         <div className="secao">Toque nos volumes</div>

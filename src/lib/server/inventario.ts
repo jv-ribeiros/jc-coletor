@@ -469,23 +469,16 @@ function registrar(inv: Row, l: Row, usuario: string, dispositivo: string) {
   return c.codpro;
 }
 
-// Auditoria pelo coletor: a última leitura do item é a quantidade final (só há uma ativa por item).
-// A justificativa padrão só é usada se o escritório ainda não escreveu outra.
-const JUST_COLETOR = "Contagem física do auditor (coletor)";
-function finalDoAuditor(invId: number, codpro: string, usuario: string) {
+// Auditoria pelo coletor: a última leitura do item é a contagem da auditoria (c3, só uma ativa por item).
+// Contar NÃO é auditar: o item continua "Auditar" até o escritório decidir na planilha (quantidade final + justificativa, ou
+// Manter / Recontagem). Item ainda pendente recebe a contagem como sugestão de quantidade final; decisão já tomada não muda.
+export const JUST_COLETOR = "Contagem física do auditor (coletor)";
+function finalDoAuditor(invId: number, codpro: string, _usuario: string) {
   const c3 = (db().prepare("SELECT SUM(qtd) q FROM leituras WHERE inv_id = ? AND codpro = ? AND etapa = 3 AND cancelada = 0").get(invId, codpro) as Row).q;
-  const it = db().prepare("SELECT justificativa, decisao FROM itens WHERE inv_id = ? AND codpro = ?").get(invId, codpro) as Row;
-  if (it.decisao === "MANTER" || it.decisao === "RECONTAR") { // decisão do escritório prevalece: só registra a contagem
-    db().prepare("UPDATE itens SET c3 = ?, final = ? WHERE inv_id = ? AND codpro = ?").run(c3 == null ? null : r4(c3), c3 == null ? null : r4(c3), invId, codpro);
-    return;
-  }
-  const padrao = !it.justificativa || it.justificativa === JUST_COLETOR;
-  if (c3 == null) {
-    db().prepare(`UPDATE itens SET c3 = NULL${padrao ? ", final = NULL, justificativa = NULL, situacao = 'AUDITAR'" : ""} WHERE inv_id = ? AND codpro = ?`).run(invId, codpro);
-    return;
-  }
-  db().prepare(`UPDATE itens SET c3 = ?, final = ?, situacao = 'AUDITADO', justificativa = ?, auditado_por = ?, auditado_em = ? WHERE inv_id = ? AND codpro = ?`)
-    .run(r4(c3), r4(c3), padrao ? JUST_COLETOR : it.justificativa, usuario, agora(), invId, codpro);
+  const it = db().prepare("SELECT situacao FROM itens WHERE inv_id = ? AND codpro = ?").get(invId, codpro) as Row;
+  const q = c3 == null ? null : r4(c3);
+  if (it.situacao === "AUDITAR") db().prepare("UPDATE itens SET c3 = ?, final = ? WHERE inv_id = ? AND codpro = ?").run(q, q, invId, codpro);
+  else db().prepare("UPDATE itens SET c3 = ? WHERE inv_id = ? AND codpro = ?").run(q, invId, codpro);
 }
 
 export function cancelarLeitura(uid: string, body: Row) {
@@ -505,7 +498,8 @@ export function fechamento(id: number) {
   const inv = getInv(id), n = NUM_ETAPA[inv.etapa];
   if (!n) return { etapa: inv.etapa, total: 0, feitos: 0, faltam: 0, ativos: [] };
   const alvo = itensView(id).filter((i) => (n === 1 ? i.situacao !== DESC : n === 2 ? i.situacao === "RECONTAR" : ["AUDITAR", "AUDITADO"].includes(i.situacao)));
-  const feitos = alvo.filter((i) => (n === 3 ? i.situacao === "AUDITADO" : !!i.l[n])).length;
+  // auditoria: "feito" no coletor é contado (a decisão é do escritório); a etapa só fecha com todos decididos (avancar)
+  const feitos = alvo.filter((i) => (n === 3 ? i.situacao === "AUDITADO" || !!i.l[3] : !!i.l[n])).length;
   const d = new Date(Date.now() - 600_000), lim = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   const ativos = db().prepare("SELECT usuario, MAX(recebido_em) ultima FROM leituras WHERE inv_id = ? AND etapa = ? AND cancelada = 0 AND recebido_em >= ? GROUP BY usuario ORDER BY 2 DESC").all(id, n, lim);
   return { etapa: inv.etapa, total: alvo.length, feitos, faltam: alvo.length - feitos, ativos };

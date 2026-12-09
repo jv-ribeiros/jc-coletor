@@ -11,6 +11,7 @@ import { SelectLote } from "@/components/producao";
 import { api, chave, fatorLido, fdata, fq, nomeFator, r4, sessao, type Row } from "@/lib/client";
 import { resumo } from "@/lib/paletes";
 import { Historico, NavHistorico, useRepetido } from "@/components/historico";
+import { useVoltarAparelho } from "@/components/coletor";
 
 const hoje = () => new Date().toLocaleDateString("sv-SE");
 const novoUid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
@@ -86,10 +87,12 @@ export default function ColetorProducao() {
   }
 
   const u = sessao.usuario();
+  // voltar (seta e aparelho): Histórico -> Apontar; produto escolhido -> trocar; só então o início
+  const voltarAp = useVoltarAparelho(aba === "hist" ? () => setAba("lancar") : prod ? () => { setProd(null); setSim(null); } : undefined);
   return (
     <div className="inv tela">
       <header className="cabec">
-        <Link href="/coletor" className="ic" aria-label="Voltar"><ArrowLeft /></Link>
+        {aba === "hist" || prod ? <button className="ic" aria-label="Voltar" onClick={voltarAp}><ArrowLeft /></button> : <Link href="/coletor" className="ic" aria-label="Voltar"><ArrowLeft /></Link>}
         <div><b>Produção</b><small>{u?.nome}</small></div>
       </header>
 

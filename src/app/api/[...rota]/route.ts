@@ -26,7 +26,7 @@ import * as T from "@/lib/server/tarefas";
 import * as PR from "@/lib/server/produtividade";
 import * as AV from "@/lib/server/avisos";
 import * as H from "@/lib/server/historico";
-import { Erro } from "@/lib/server/comum";
+import { Erro, evento } from "@/lib/server/comum";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -261,12 +261,19 @@ const rotas: [string, string, Handler][] = [
   ["GET", "conferencia/romaneio/:n/volumes", ({ p }) => CF.volumes(Number(p[0]))],
   ["POST", "conferencia/romaneio/:n/volumes", ({ p, body, usuario }) => CF.conferirVolume(Number(p[0]), body, usuario!)],
   ["POST", "conferencia/romaneio", ({ body, usuario }) => CF.abrirRomaneio(body, usuario!)],
-  ["GET", "conferencia/:id", ({ p }) => CF.obter(Number(p[0]), false)],
-  ["GET", "conferencia/:id/gestao", ({ p }) => CF.obter(Number(p[0]), true)],
+  // acréscimo no pedido durante a conferência: a lista acompanha o Lieto (sem Lieto, segue com o que tem)
+  ["GET", "conferencia/:id", async ({ p, usuario }) => { await CF.sincronizar(Number(p[0]), usuario).catch(() => null); return CF.obter(Number(p[0]), false); }],
+  ["GET", "conferencia/:id/gestao", async ({ p, usuario }) => { await CF.sincronizar(Number(p[0]), usuario).catch(() => null); return CF.obter(Number(p[0]), true); }],
   ["POST", "conferencia", ({ body, usuario }) => CF.abrir(body, usuario!)],
   ["POST", "conferencia/:id/contar", ({ p, body, usuario }) => CF.contar(Number(p[0]), body, usuario!)],
   ["POST", "conferencia/:id/fechar", async ({ p, body, usuario }) => IM.aoConferir(await CF.fechar(Number(p[0]), usuario!, body.obs, body.volumes), usuario!)],
-  ["POST", "conferencia/adesivos", ({ body, usuario }) => { const ps = (Array.isArray(body.pedidos) ? body.pedidos : []).map(Number).filter(Boolean); if (!ps.length) throw new Erro("Informe o pedido."); return IM.imprimirAdesivos(ps.map((pedido: number) => ({ pedido, volumes: ps.length === 1 && Array.isArray(body.volumes) ? body.volumes : undefined, total: ps.length === 1 ? Number(body.total) || undefined : undefined })), usuario); }],
+  ["POST", "conferencia/adesivos", async ({ body, usuario }) => {
+    const ps = (Array.isArray(body.pedidos) ? body.pedidos : []).map(Number).filter(Boolean); if (!ps.length) throw new Erro("Informe o pedido.");
+    const r = await IM.imprimirAdesivos(ps.map((pedido: number) => ({ pedido, volumes: ps.length === 1 && Array.isArray(body.volumes) ? body.volumes : undefined, total: ps.length === 1 ? Number(body.total) || undefined : undefined })), usuario);
+    // impressos pela Etiqueta (com o total): a quantidade de volumes fica registrada no pedido, mesmo sem a conferência ter terminado
+    if (ps.length === 1 && Number(body.total) && r.ok !== false) { try { await CF.registrarVolumes(ps[0], Math.trunc(Number(body.total)), usuario!); } catch (e) { return { ...r, avisoVolumes: (e as Error).message }; } }
+    return r;
+  }],
   ["POST", "conferencia/:id/encerrar", ({ p, body, usuario }) => CF.encerrar(Number(p[0]), usuario!, body.obs)],
   ["POST", "conferencia/:id/cancelar", ({ p, body, usuario }) => CF.cancelar(Number(p[0]), usuario!, body.obs)],
 
@@ -290,6 +297,7 @@ const rotas: [string, string, Handler][] = [
   ["GET", "recebimento/:id/codigo/:cod", ({ p }) => RB.codigo(Number(p[0]), p[1])],
   ["GET", "recebimento/:id/notas", ({ p, q }) => RB.notas(Number(p[0]), q)],
   ["POST", "recebimento/:id/leituras", ({ p, body, usuario }) => RB.contar(Number(p[0]), body, usuario!)],
+  ["POST", "recebimento/:id/vincular-codigo", ({ p, body, usuario }) => RB.vincularCodigo(Number(p[0]), body, usuario!)],
   ["POST", "recebimento/:id/falta", ({ p, body, usuario }) => RB.falta(Number(p[0]), body, usuario!)],
   ["POST", "recebimento/:id/fechar", ({ p, usuario }) => RB.fechar(Number(p[0]), usuario!)],
   ["POST", "recebimento/:id/encerrar", ({ p, body, usuario }) => RB.encerrar(Number(p[0]), body, usuario!)],
@@ -313,6 +321,7 @@ const rotas: [string, string, Handler][] = [
   ["GET", "etiquetas/config", () => IM.configEtiquetas()],
   ["POST", "etiquetas/paletes", ({ body, usuario }) => IM.imprimirPaletes(body, usuario!)],
   ["POST", "etiquetas/folhas-a4", ({ body, usuario }) => IM.imprimirFolhasA4(body, usuario!)],
+  ["POST", "etiquetas/avulso", ({ body, usuario }) => { evento("etiquetas", String(body.codpro || ""), usuario!, "IMPRIMIU ARMAZENAMENTO AVULSO", { produto: `${body.codpro} ${body.nompro}`, qtd: body.qtd, lote: body.lote || null, validade: body.validade || null, folhas: body.folhas }); return { ok: true }; }],
   ["GET", "etiquetas/producoes", ({ q }) => P.paraEtiquetas(q.get("q") || "")],
   ["GET", "etiquetas/recebimentos", ({ q }) => RB.paraEtiquetas(q.get("q") || "")],
   ["GET", "etiquetas/recebimento/:id", ({ p }) => RB.etiquetas(Number(p[0]))],

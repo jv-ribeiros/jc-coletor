@@ -10,7 +10,7 @@ import { useSearchParams } from "next/navigation";
 import { Check, ChevronLeft, CircleCheck, Delete, Layers, Menu, PackageOpen, ScanBarcode, X } from "lucide-react";
 import { cx, useConfirm, useToast } from "@/components/ui";
 import { bip, novoUid } from "@/components/movimentos";
-import { BotaoG, Cabecalho, Esqueleto, Tela } from "@/components/coletor";
+import { BotaoG, Cabecalho, Esqueleto, Tela, useVoltarAparelho } from "@/components/coletor";
 import { ApiErro, api, chave, fatorLido, fq, ls, r4, type Row } from "@/lib/client";
 import { mascaraValidade, validadeIso, validadeTexto, validadeVencida } from "@/lib/paletes";
 import { bonito, tecla, termos, total, valorTermo } from "@/lib/conta";
@@ -116,8 +116,9 @@ type Pend = { i: Row; depois: (v: Val) => void; trocar?: boolean };
 const chaveVal = (v: Val) => `${v.validade}|${v.lote}`;
 
 function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
+  const voltarContagem = useVoltarAparelho(sair); // voltar do aparelho na contagem = volta para a lista do Receber
   const [c, setC] = useState(inicial), [fila, setFila] = useState<Leitura[]>([]), [off, setOff] = useState(false);
-  const [sel, setSel] = useState(""), [tela, setTela] = useState<"contar" | "lista" | "teclado" | "validade" | "menu" | "codigo" | "recontar">(inicial.status === "RECONTANDO" ? "recontar" : "contar");
+  const [sel, setSel] = useState(""), [tela, setTela] = useState<"contar" | "lista" | "teclado" | "validade" | "menu" | "codigo" | "recontar" | "vincular">(inicial.status === "RECONTANDO" ? "recontar" : "contar");
   const [num, setNum] = useState(""), [msg, setMsg] = useState<{ t: string; k: "" | "ok" | "er" }>({ t: "", k: "" }), [perg, setPerg] = useState<Pergunta | null>(null), [pend, setPend] = useState<Pend | null>(null);
   const [vals, setVals] = useState<Record<string, Val>>(() => ls.get(`rec.val.${inicial.id}.${inicial.status}`, {})), [oc, setOc] = useState(false), [busca, setBusca] = useState("");
   const { confirmar, dialogo } = useConfirm(), toast = useToast(), leitor = useRef<HTMLInputElement>(null), filaRef = useRef<Leitura[]>([]), enviando = useRef(false), vivo = useRef(true);
@@ -247,6 +248,11 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
     </Tela>
   );
 
+  if (tela === "vincular" && perg?.tipo === "semcad") return <Vincular codigo={perg.codigo} itens={ped} voltar={() => setTela("contar")}
+    feito={(r) => { const cod = perg.codigo; setC(r); setPerg(null); setTela("contar"); setMsg({ t: "Código cadastrado no Lieto", k: "ok" });
+      const i = (r.itens as Row[]).find((x) => x.codigos.some((y: string) => chave(y) === chave(cod))); if (i) { const f = fatorLido(i, cod); comValidade(i, (v) => contar(i, v, f, "soma", `Cadastrado · +${fq(f)}`)); } }}
+    rec={c.id} />;
+
   if (tela === "menu") return (
     <Tela titulo={titulo} sub={c.fornecedor} voltar={() => setTela("contar")}>
       <button className="linha" onClick={() => { setNum(""); setTela("codigo"); }}><div><b>Digitar o código</b><small>Quando a etiqueta não lê</small></div></button>
@@ -276,7 +282,7 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
   return (
     <div className="tela">
       <Cabecalho titulo={titulo} sub={rec ? `${kRec + 1} de ${itens.length} ${itens.length === 1 ? "produto" : "produtos"}` : cq ? c.fornecedor : `${lidos} de ${ped.length} produtos lidos`}
-        esq={<button className="ic" aria-label="Voltar" onClick={sair}><ChevronLeft /></button>} dir={<button className="ic" aria-label="Menu" onClick={() => setTela("menu")}><Menu /></button>} />
+        esq={<button className="ic" aria-label="Voltar" onClick={voltarContagem}><ChevronLeft /></button>} dir={<button className="ic" aria-label="Menu" onClick={() => setTela("menu")}><Menu /></button>} />
       <form className="leitor" onSubmit={(e) => { e.preventDefault(); const v = leitor.current!.value; leitor.current!.value = ""; ler(v); }}><input ref={leitor} inputMode="none" autoComplete="off" aria-label="Leitor" /></form>
       <div className="corpo">
         <div className="barra"><i style={{ width: `${tot ? Math.min(100, (feito / tot) * 100) : 0}%` }} /></div>
@@ -293,6 +299,8 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
           <div className={cx("vd", (!at || at.semcad || !vAt) && "vz")}>{vAt ? nomeVal(chaveVal(vAt)) : "."}</div>
           <div className="diz">{diz}</div>
         </div>}
+        {/* código sem cadastro: o caminho principal é cadastrar no produto do pedido (grava no Lieto e conta na hora) */}
+        {perg?.tipo === "semcad" && <button className="bt1 !min-h-[64px]" disabled={oc} onClick={() => { setBusca(""); setTela("vincular"); }}>Cadastrar este código</button>}
         {perg ? <div className="dois">
           {perg.tipo === "fora" ? <><button className="bt2 br" disabled={oc} onClick={() => { const p = perg; comValidade({ ...p.produto, vals: {} } as Row, (v) => extra(p, v)); }}>Contar</button><button className="bt2 br" onClick={() => { setPerg(null); setMsg({ t: "Não contado", k: "" }); }}>Não contar</button></>
             : <><button className="bt2 br" disabled={oc} onClick={() => extra(perg, null)}>Anotar e seguir</button><button className="bt2 br" onClick={() => { setPerg(null); setMsg({ t: "Leia de novo", k: "" }); }}>Ler de novo</button></>}
@@ -313,6 +321,36 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
         : <BotaoG tom="ok" disabled={oc} onClick={fechar}>{oc ? "Aguarde…" : rec ? "Fechar recontagem" : "Fechar contagem"}</BotaoG>}</div>
       {dialogo}
     </div>
+  );
+}
+
+// Código sem cadastro → de qual produto do pedido ele é. Quem ainda falta vem primeiro. Caixa (DUN) diz quantas unidades tem.
+function Vincular({ codigo, itens, voltar, feito, rec }: { codigo: string; itens: Row[]; voltar: () => void; feito: (r: Row) => void; rec: number }) {
+  const [busca, setBusca] = useState(""), [p, setP] = useState<Row | null>(null), [q, setQ] = useState("1"), [oc, setOc] = useState(false), [erro, setErro] = useState("");
+  const w = busca.trim().toUpperCase().split(/\s+/), l = [...itens].sort((a, b) => Number(a.contado >= a.qtd) - Number(b.contado >= b.qtd) || a.nompro.localeCompare(b.nompro))
+    .filter((i) => w.every((x) => `${i.nompro} ${i.codpro}`.toUpperCase().includes(x)));
+  async function gravar() {
+    setOc(true); setErro("");
+    try { feito(await api(`recebimento/${rec}/vincular-codigo`, { codigo, codpro: p!.codpro, qtd: Number(q) || 1 })); } catch (e) { setErro((e as Error).message); } finally { setOc(false); }
+  }
+  if (p) return (
+    <Tela titulo="Cadastrar código" sub={codigo} voltar={() => setP(null)}
+      rodape={<BotaoG tom="ok" disabled={oc || !(Number(q) >= 1)} onClick={gravar}>{oc ? "Gravando…" : `Cadastrar em ${p.nompro.slice(0, 24)}`}</BotaoG>}>
+      <div className="cx"><h3>Produto</h3><b className="text-[18px]">{p.nompro}</b><div className="text-[14px] text-muted">Cód. {p.codpro} · {p.unipro}</div></div>
+      <div className="secao">Quantas {p.unipro} vêm em cada leitura deste código?</div>
+      <div className="visor tabular">{q || "0"}<small>{p.unipro}</small></div>
+      <div className="teclas cp">{["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"].map((t) => <button key={t} onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setQ((x) => (t === "⌫" ? x.slice(0, -1) : t === "C" ? "" : x === "1" && t !== "0" ? t : (x + t).slice(0, 5)))}>{t === "⌫" ? <Delete /> : t}</button>)}</div>
+      <p className="px-1 text-[13px] text-muted">Unidade avulsa: 1. Caixa fechada: quantas unidades tem a caixa.</p>
+      {erro && <div className="aviso-e">{erro}</div>}
+    </Tela>
+  );
+  return (
+    <Tela titulo="De qual produto é?" sub={`Código ${codigo}`} voltar={voltar}>
+      <div className="campo-ic"><ScanBarcode /><input placeholder="Procurar no pedido" value={busca} onChange={(e) => setBusca(e.target.value)} /></div>
+      {!l.length && <div className="vazio"><b>Nada com esse nome</b>Procure pelo nome ou código.</div>}
+      {l.map((i) => <button key={i.codpro} className="linha" onClick={() => { setP(i); setQ("1"); }}><div><b className="!text-[16px]">{i.nompro}</b><small>Cód. {i.codpro} · {i.unipro}{i.contado >= i.qtd && i.qtd ? " · já completo" : ""}</small></div></button>)}
+    </Tela>
   );
 }
 

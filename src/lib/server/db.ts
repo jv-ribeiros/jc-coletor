@@ -139,7 +139,7 @@ const COLUNAS = ["ALTER TABLE api_pedidos ADD COLUMN nfe TEXT", "ALTER TABLE api
       "CREATE UNIQUE INDEX IF NOT EXISTS ux_fixa_pendente ON inventarios (fixa_id) WHERE etapa = 'PROGRAMADO' AND fixa_id IS NOT NULL", "ALTER TABLE xmls ADD COLUMN no_lieto TEXT", "ALTER TABLE impressoras ADD COLUMN modelo TEXT",
       "ALTER TABLE itens ADD COLUMN separado REAL", "ALTER TABLE inventarios ADD COLUMN separados TEXT",
       "ALTER TABLE tarefas ADD COLUMN avisado_em TEXT", "ALTER TABLE tarefas ADD COLUMN reavisado_em TEXT",
-      "ALTER TABLE api_pedidos ADD COLUMN revisar INTEGER NOT NULL DEFAULT 0", "ALTER TABLE api_pedidos ADD COLUMN estornado_em TEXT", "ALTER TABLE api_pedidos ADD COLUMN estornado_por TEXT"];
+      "ALTER TABLE api_pedidos ADD COLUMN revisar INTEGER NOT NULL DEFAULT 0", "ALTER TABLE api_pedidos ADD COLUMN estornado_em TEXT", "ALTER TABLE api_pedidos ADD COLUMN estornado_por TEXT", "ALTER TABLE conferencias ADD COLUMN alterado TEXT"];
 
 const g = globalThis as unknown as { __invDb?: DatabaseSync; __invSchema?: string };
 export function db(): DatabaseSync {
@@ -165,6 +165,14 @@ export function db(): DatabaseSync {
 function migrar(d: DatabaseSync) {
   const feita = (k: string) => !!d.prepare("SELECT 1 FROM opcoes WHERE chave = ?").get(`migracao.${k}`);
   const marcar = (k: string) => d.prepare("INSERT OR IGNORE INTO opcoes (chave, valor) VALUES (?, datetime('now','localtime'))").run(`migracao.${k}`);
+  // 1.2.36: contar no coletor durante a auditoria deixou de ser "auditado". Os itens marcados sozinhos pela contagem (justificativa
+  // padrão do coletor) nos inventários ainda em auditoria voltam para "Auditar", com a contagem como sugestão de quantidade final.
+  if (!feita("auditoria_coletor")) {
+    d.prepare(`UPDATE itens SET situacao = 'AUDITAR', justificativa = NULL, auditado_por = NULL, auditado_em = NULL
+      WHERE situacao = 'AUDITADO' AND justificativa = 'Contagem física do auditor (coletor)' AND COALESCE(decisao, 'ACERTAR') = 'ACERTAR'
+      AND inv_id IN (SELECT id FROM inventarios WHERE etapa = 'AUDITORIA')`).run();
+    marcar("auditoria_coletor");
+  }
   // 1.2.9: o modo da expedição passa a ser do usuário ("ver quantidade e local"). Ninguém muda de modo: se o Sistema estava em
   // Separação (ou nunca foi mudado), quem confere ganha a liberação; se estava em Cega, ninguém ganha.
   if (!feita("conferencia_ver")) {

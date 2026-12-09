@@ -10,7 +10,7 @@
 // Assumido até haver pedidos reais na base (L1/L2): entra na fila o pedido liberado (DATLIB) e não encerrado nem baixado
 // (DATENC, DATBAI); a quantidade é a QNTBAS (convertida para a unidade do produto, que é a do coletor) ou, sem ela, a QNTPED.
 import { db } from "./db";
-import { adicionais, cods, fatores, palete } from "./cadastro";
+import { adicionais, cods, fatores, incluirBarras, palete } from "./cadastro";
 import { ve } from "./permissoes";
 import { Erro, agora, chave, evento, limparObs, r4, type Usuario } from "./comum";
 import { comConexao, consultar, dataDe, iso, lerBlob, num, txt, type Conexao } from "./fb";
@@ -217,6 +217,28 @@ export async function codigo(id: number, cod: string) {
   if (i) return { codpro: i.codpro };
   const p = await produtoDoCodigo(String(cod).trim().toUpperCase());
   return p ? { produto: p } : { semcadastro: true };
+}
+
+// Código sem cadastro bipado no recebimento: a pessoa diz de qual produto do pedido ele é (e quantas unidades a embalagem tem).
+// Grava no Lieto (PRODUTOSSIMILARES, o mesmo do Cadastro) e passa a valer na hora nesta contagem. Liberação: a do recebimento.
+export async function vincularCodigo(id: number, b: Row, u: Usuario) {
+  const r = ler(id), cod = String(b.codigo || "").trim().toUpperCase(), k = chave(cod), qtd = r4(Number(String(b.qtd ?? 1).replace(",", ".")) || 1);
+  if (!ABERTOS.includes(r.status)) throw new Erro("Este recebimento já foi fechado.");
+  if (!cod) throw new Erro("Código vazio.");
+  const i = r.itens.find((x) => x.codpro === String(b.codpro) && doPedido(x));
+  if (!i) throw new Erro("Escolha um produto deste pedido.");
+  const dono = acha(r.itens, k);
+  if (dono && dono.codpro !== i.codpro && !dono.semcad) throw new Erro(`Este código já é de ${dono.nompro}.`);
+  await incluirBarras(i.codpro, { codbar: cod, qtd, muldiv: "M" }, u);
+  const at = ler(id), it = at.itens.find((x) => x.codpro === i.codpro)!;
+  if (!it.codigos.some((c) => chave(c) === k)) it.codigos.push(cod);
+  if (qtd !== 1) it.fatores = { ...(it.fatores || {}), [k]: qtd };
+  // a anotação "sem cadastro" deste mesmo código sai: a partir de agora ele é o produto
+  const sem = at.itens.findIndex((x) => x.semcad && x.codigos.some((c) => chave(c) === k) && !Object.keys(x.vals || {}).length);
+  if (sem >= 0) at.itens.splice(sem, 1);
+  gravar(id, at.itens);
+  evento("recebimento", id, u, "CADASTROU CÓDIGO NO RECEBIMENTO", `${cod} = ${i.codpro} ${i.nompro}${qtd !== 1 ? ` (x ${qtd})` : ""}`);
+  return vista(ler(id));
 }
 
 // Leitura: modo "soma" (bipou ou +1) ou "fixa" (digitou: quanto tem DESTA validade). uid evita contar duas vezes se a rede cair.

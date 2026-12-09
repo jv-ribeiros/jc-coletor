@@ -169,9 +169,59 @@ function vista(c: Row & { itens: Item[] }, gestao = false) {
   const rec = c.status === "RECONTANDO", sep = separando(c);
   const itens = c.itens.filter((i) => gestao || !rec || i.numrec > 0).map((i) => ({ codpro: i.codpro, nompro: i.nompro, unipro: i.unipro, codigos: i.codigos, fatores: i.fatores || {}, contado: rec ? i.rec : i.con, ...(gestao || sep ? { qtd: i.qtd, local: i.local || "", falta: !!i.falta } : {}), ...(gestao ? { con: i.con, rec: i.rec, numrec: i.numrec } : {}) }));
   const ps = c.pedidos ? (JSON.parse(c.pedidos) as Ped[]).map((x) => x.pedido) : null;
-  return { pedidos: ps, id: c.id, pedido: c.pedido, romaneio: c.romaneio, cliente: c.cliente, status: c.status, modo: sep ? "SEPARACAO" : "CEGA", bipar: !sep || bipar(), aguarda: !!c.aguarda_em, erro: c.erro, usuario: c.usuario, numide: c.numide, criado_em: c.criado_em, fim_em: c.fim_em, obs: c.obs || "", obs_fim: c.obs_fim || "", itens };
+  return { pedidos: ps, id: c.id, pedido: c.pedido, romaneio: c.romaneio, cliente: c.cliente, status: c.status, modo: sep ? "SEPARACAO" : "CEGA", bipar: !sep || bipar(), aguarda: !!c.aguarda_em, erro: c.erro, usuario: c.usuario, numide: c.numide, criado_em: c.criado_em, fim_em: c.fim_em, obs: c.obs || "", obs_fim: c.obs_fim || "", alterado: c.alterado ? JSON.parse(c.alterado) : null, itens };
 }
 export const obter = (id: number, gestao: boolean) => vista(ler(id), gestao);
+
+// Acréscimo (ou redução) no pedido durante a conferência: a lista acompanha o Lieto e o que já foi contado fica.
+// Produto novo entra com zero; quantidade nova vale na hora; produto que saiu do pedido some se nada foi contado (contado, fica
+// com pedido 0 e aparece como divergência). Na reconferência cega, o que mudou e não bate entra na reconferência.
+// Roda ao abrir/atualizar a conferência no coletor e na gestão, e antes de concluir ou encerrar.
+export async function sincronizar(id: number, u: Usuario | null) {
+  const c0 = ler(id);
+  if (!["CONTANDO", "RECONTANDO"].includes(c0.status)) return null;
+  const peds = c0.pedido != null ? [Number(c0.pedido)] : (JSON.parse(c0.pedidos || "[]") as Ped[]).map((x) => x.pedido);
+  if (!peds.length) return null;
+  const tem = new Set(c0.itens.map((i) => i.codpro));
+  const d = await comConexao(async (t) => {
+    const ls = await consultar(t, `select b.numdoc, b.codpro, p.nompro, p.unipro, p.codbar, p.coddum, p.eantri, p.locpro, b.qntpro from pedidos2 b join produtos p on p.codpro = b.codpro
+      where b.numdoc in (${peds.join(",")}) and b.baiest = 'S'`);
+    if (!ls.length) return null; // pedido sumiu ou ficou sem itens: não mexe (o fim da conferência avisa)
+    return { ls, ad: ls.some((x) => !tem.has(txt(x.CODPRO))) ? await adicionais(t) : null };
+  });
+  if (!d) return null;
+  const c = ler(id); // daqui até gravar não há await
+  if (!["CONTANDO", "RECONTANDO"].includes(c.status)) return null;
+  const porPed = new Map<number, Record<string, number>>(), tot = new Map<string, number>(), info = new Map<string, Row>();
+  for (const x of d.ls) {
+    const n = num(x.NUMDOC), cod = txt(x.CODPRO), q = num(x.QNTPRO), pe = porPed.get(n) || {};
+    pe[cod] = r4((pe[cod] || 0) + q); porPed.set(n, pe); tot.set(cod, r4((tot.get(cod) || 0) + q)); info.set(cod, x);
+  }
+  const rec = c.status === "RECONTANDO", mud: string[] = [];
+  let nr = c.itens.reduce((m, i) => Math.max(m, i.numrec || 0), 0);
+  for (const i of c.itens) {
+    const q = r4(tot.get(i.codpro) ?? 0);
+    if (q === i.qtd) continue;
+    mud.push(`${i.nompro}: ${i.qtd} > ${q}`);
+    i.qtd = q;
+    if (q > i.con) i.falta = false;
+    if (rec && !(i.numrec > 0) && i.con !== q) { i.numrec = ++nr; i.rec = 0; }
+  }
+  c.itens = c.itens.filter((i) => i.qtd > 0 || i.con > 0 || i.rec > 0);
+  for (const [cod, q] of tot) {
+    if (c.itens.some((i) => i.codpro === cod)) continue;
+    const x = info.get(cod)!;
+    c.itens.push({ codpro: cod, nompro: txt(x.NOMPRO), unipro: txt(x.UNIPRO), qtd: q, con: 0, rec: 0, numrec: rec ? ++nr : 0, local: txt(x.LOCPRO),
+      codigos: [cod, txt(x.CODBAR), txt(x.CODDUM), txt(x.EANTRI), ...cods(d.ad?.get(cod))].filter(Boolean), fatores: fatores(d.ad?.get(cod)) });
+    mud.push(`novo ${txt(x.NOMPRO)}: ${q}`);
+  }
+  if (!mud.length) return null;
+  gravarItens(id, c.itens, c.status);
+  const extra = c.pedido == null ? JSON.stringify(peds.map((n) => ({ pedido: n, itens: porPed.get(n) || {} }))) : null;
+  db().prepare(`UPDATE conferencias SET alterado = ?${extra ? ", pedidos = ?" : ""} WHERE id = ?`).run(JSON.stringify({ em: agora(), mud }), ...(extra ? [extra] : []), id);
+  evento("conferencia", id, u, "PEDIDO ALTERADO NO LIETO", mud.join("; "));
+  return mud;
+}
 
 export async function abrir(b: Row, u: Usuario) {
   const pedido = Number(b.pedido);
@@ -274,6 +324,21 @@ export function voltar(id: number, u: Usuario) {
   return obter(id, false);
 }
 
+// Etiquetas › Volume: imprimir os adesivos já registra a quantidade de volumes no pedido (PEDIDOS1.QNTVOL), mesmo com a conferência
+// em aberto. Pedido faturado não muda (a nota já saiu com os volumes dela). O fim da conferência pergunta de novo, já com este número.
+export async function registrarVolumes(pedido: number, total: number, u: Usuario) {
+  if (!Number.isInteger(total) || total < 1 || total > 9999) return null;
+  await ddl.exigir("conferencia");
+  const antes = await emTransacao(async (t) => {
+    const p = (await consultar(t, "select qntvol, datfat from pedidos1 where numdoc = ?", [pedido]))[0];
+    if (!p || p.DATFAT || num(p.QNTVOL) === total) return null;
+    await executar(t, "update pedidos1 set qntvol = ? where numdoc = ?", [total, pedido]);
+    return num(p.QNTVOL);
+  });
+  if (antes !== null) evento("conferencia", pedido, u, "VOLUMES PELA ETIQUETA", `${antes} > ${total}`);
+  return antes;
+}
+
 const emAndamento = new Set<number>();
 // Fecha a contagem: confere tudo certo -> grava; divergiu -> abre/continua a reconferência só dos divergentes
 // Volumes (PEDIDOS1.QNTVOL) de cada pedido, pedidos no fim: sem eles não conclui. 428 = o coletor pergunta e chama de novo.
@@ -283,6 +348,7 @@ function lerVolumes(c: Row, v: unknown): Record<string, number> {
   return out;
 }
 export async function fechar(id: number, u: Usuario, obs?: unknown, vols?: unknown) {
+  await sincronizar(id, u);
   const c = ler(id);
   if (!["CONTANDO", "RECONTANDO"].includes(c.status)) throw new Erro("Conferência já finalizada.");
   if (c.aguarda_em) throw new Erro("Este pedido está esperando a gestão.");
@@ -305,7 +371,7 @@ export async function fechar(id: number, u: Usuario, obs?: unknown, vols?: unkno
   }
   return finalizar(id, u, "CONFERIDA", lerVolumes(c, vols));
 }
-export const encerrar = (id: number, u: Usuario, obs?: unknown) => { guardarObs(id, "obs_fim", obs); return finalizar(id, u, "ENCERRADA"); };
+export const encerrar = async (id: number, u: Usuario, obs?: unknown) => { await sincronizar(id, u); guardarObs(id, "obs_fim", obs); return finalizar(id, u, "ENCERRADA"); };
 function guardarObs(id: number, campo: "obs" | "obs_fim", obs: unknown) {
   if (obs !== undefined) db().prepare(`UPDATE conferencias SET ${campo} = ? WHERE id = ? AND status IN ('CONTANDO','RECONTANDO')`).run(limparObs(obs) || null, id);
 }

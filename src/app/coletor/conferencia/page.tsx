@@ -8,7 +8,7 @@ import { Check, ChevronLeft, CloudOff, Delete, List, Printer, ScanBarcode, Trian
 import { cx, useConfirm, useToast } from "@/components/ui";
 import { bip, novoUid } from "@/components/movimentos";
 import { Observacao } from "@/components/observacao";
-import { BotaoG, Cabecalho, Esqueleto, Tela } from "@/components/coletor";
+import { BotaoG, Cabecalho, Esqueleto, Tela, useVoltarAparelho } from "@/components/coletor";
 import { ApiErro, api, chave, fatorLido, fq, ls, r4, sessao, type Row } from "@/lib/client";
 
 export default function Pagina() { return <Suspense><Fila /></Suspense>; }
@@ -175,6 +175,8 @@ function Adesivos({ pedidos, inicial, total }: { pedidos: number[]; inicial?: Ro
 // Volumes no fim da separação: um pedido por vez (romaneio somado pergunta pedido a pedido).
 function Volumes({ pedidos, voltar, concluir, oc }: { pedidos: number[]; voltar: () => void; concluir: (v: Record<string, number>) => void; oc: boolean }) {
   const [k, setK] = useState(0), [num, setNum] = useState(""), [vs, setVs] = useState<Record<string, number>>({}), p = pedidos[k], ultimo = k === pedidos.length - 1;
+  // já vem com os volumes registrados no Lieto (ex.: adesivos impressos pela Etiqueta antes de terminar)
+  useEffect(() => { if (vs[p]) return; let vivo = true; api<Row>(`etiquetas/volume/${p}`).then((x) => { if (vivo && Number(x.volumes) > 0) setNum((n) => n || String(x.volumes)); }).catch(() => {}); return () => { vivo = false; }; }, [p]); // eslint-disable-line react-hooks/exhaustive-deps
   function ok() { const n = Number(num); if (!(n >= 1)) return; const novo = { ...vs, [p]: n }; setVs(novo); setNum(""); if (ultimo) concluir(novo); else setK(k + 1); }
   return (
     <Tela titulo={pedidos.length > 1 ? `Volumes · ${k + 1} de ${pedidos.length}` : "Volumes"} sub={`Pedido ${p}`} voltar={() => (k ? (setK(k - 1), setNum(String(vs[pedidos[k - 1]] || ""))) : voltar())}
@@ -225,7 +227,8 @@ type Leitura = { uid: string; codpro: string; qtd: number; modo: "soma" | "fixa"
 const naCegaZero = (c: Row) => c.status === "RECONTANDO";
 
 function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
-  const [c, setC] = useState(inicial), [fila, setFila] = useState<Leitura[]>([]), [off, setOff] = useState(false);
+  const voltarContagem = useVoltarAparelho(sair); // voltar do aparelho na contagem = volta para a fila, não para o início
+  const [c, setC] = useState(inicial), [vistoAlt, setVistoAlt] = useState(() => ls.get<string>(`conf.alt.${inicial.id}`, "")), [fila, setFila] = useState<Leitura[]>([]), [off, setOff] = useState(false);
   const [sel, setSel] = useState(""), [tela, setTela] = useState<"contar" | "lista" | "teclado" | "volumes">("contar"), [num, setNum] = useState(""), [msg, setMsg] = useState<{ t: string; k: "" | "ok" | "er" }>({ t: "", k: "" });
   const [oc, setOc] = useState(false), [obs, setObs] = useState<string>(inicial.obs || ""), [busca, setBusca] = useState("");
   const { confirmar, dialogo } = useConfirm(), toast = useToast(), leitor = useRef<HTMLInputElement>(null), filaRef = useRef<Leitura[]>([]), enviando = useRef(false), vivo = useRef(true), avancar = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -258,6 +261,8 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
     const f = ls.get<Leitura[]>(`conf.${inicial.id}`, []); filaRef.current = f; setFila(f); enviar();
     const t = setInterval(enviar, 3000); return () => { vivo.current = false; clearInterval(t); clearTimeout(avancar.current); };
   }, [inicial.id, enviar]);
+  // a cada minuto, com nada na fila, confere se o pedido mudou no Lieto (acréscimo entra na lista sem cancelar a conferência)
+  useEffect(() => { const t = setInterval(() => { if (!filaRef.current.length && !enviando.current) api(`conferencia/${inicial.id}`).then((r) => { if (vivo.current && !filaRef.current.length) setC(r); }).catch(() => {}); }, 60000); return () => clearInterval(t); }, [inicial.id]);
   // o leitor escreve num campo invisível, sempre com foco e sem abrir o teclado
   useEffect(() => { if (tela !== "contar" || fim) return; const f = () => { if (!document.querySelector("[data-modal]")) leitor.current?.focus({ preventScroll: true }); }; f(); const t = setInterval(f, 400); return () => clearInterval(t); }, [tela, fim]);
 
@@ -321,10 +326,16 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
   ); }
   return (
     <div className="tela">
-      <Cabecalho titulo={titulo} sub={sep ? `${fq(feito)} de ${fq(tot)} · ${c.cliente}` : rec ? `Reconferir ${itens.length} item(ns)` : `${lidos} itens lidos`} esq={<button className="ic" aria-label="Voltar" onClick={sair}><ChevronLeft /></button>}
+      <Cabecalho titulo={titulo} sub={sep ? `${fq(feito)} de ${fq(tot)} · ${c.cliente}` : rec ? `Reconferir ${itens.length} item(ns)` : `${lidos} itens lidos`} esq={<button className="ic" aria-label="Voltar" onClick={voltarContagem}><ChevronLeft /></button>}
         dir={<button className="ic" aria-label="Lista de itens" onClick={() => { setBusca(""); setTela("lista"); }}><List /></button>} />
       {(!sep || c.bipar) && <form className="leitor" onSubmit={(e) => { e.preventDefault(); const v = leitor.current!.value; leitor.current!.value = ""; ler(v); }}><input ref={leitor} inputMode="none" autoComplete="off" aria-label="Leitor" /></form>}
       <div className="corpo">
+        {/* acréscimo/redução no Lieto durante a conferência: a lista já mudou; avisa uma vez */}
+        {c.alterado && c.alterado.em !== vistoAlt && <div className="aviso-a !p-4"><b className="block text-[17px]">O pedido mudou no Lieto</b>
+          {(c.alterado.mud as string[]).slice(0, 6).map((m) => <div key={m} className="text-[15px]">{sep ? m : m.replace(/:.*$/, "")}</div>)}
+          {(c.alterado.mud as string[]).length > 6 && <div className="text-[14px]">e mais {(c.alterado.mud as string[]).length - 6}</div>}
+          <div className="mt-1 text-[14px]">A lista já foi atualizada. O que você contou continua contado.</div>
+          <button className="bt2 mt-2 w-full !min-h-[52px] !bg-white" onClick={() => { ls.set(`conf.alt.${c.id}`, c.alterado.em); setVistoAlt(c.alterado.em); }}>Entendi</button></div>}
         <div className="barra"><i style={{ width: `${tot ? Math.min(100, (feito / tot) * 100) : 0}%` }} /></div>
         {/* alturas fixas: o aviso troca de cor no mesmo lugar, nada empurra os botões */}
         <div className={cx("foco", msg.k)}>

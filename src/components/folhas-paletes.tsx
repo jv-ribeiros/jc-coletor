@@ -11,6 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, CircleAlert, LoaderCircle, Printer } from "lucide-react";
 import { cx, useToast } from "@/components/ui";
+import { useVoltarAparelho } from "@/components/coletor";
 import { api, fq } from "@/lib/client";
 import { fontePalete } from "@/lib/fonte-palete";
 import { dividir, mascaraValidade, validadeIso, validadeTexto, validadeVencida } from "@/lib/paletes";
@@ -34,7 +35,7 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
   titulo: string; d: DadosFolha | null; erro: string; voltar: () => void; funcao: "producao" | "recebimento";
   registrar: (iso: string, folhas: number) => Promise<void>; // guarda a validade e deixa no histórico
 }) {
-  const toast = useToast();
+  const toast = useToast(), volta = useVoltarAparelho(voltar);
   const [por, setPor] = useState(""), [cam, setCam] = useState(""), [cx_, setCx] = useState(""), [salvar, setSalvar] = useState(true), [comSobra, setComSobra] = useState(true), [oc, setOc] = useState(false);
   const [val, setVal] = useState(""), [semVal, setSemVal] = useState(false), [cadSalvo, setCadSalvo] = useState<DadosFolha["palete"]>(null);
   // impressora desta função (null = folha A4 pelo coletor); a4 = é de folha: as meias folhas vão para ela pelo servidor
@@ -112,7 +113,7 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
       <style>{"@media print { @page { size: A4 portrait; margin: 0; } }"}</style>
       <div className="tela no-print">
         <header className="cabec">
-          <button onClick={voltar} className="ic" aria-label="Voltar"><ArrowLeft /></button>
+          <button onClick={volta} className="ic" aria-label="Voltar"><ArrowLeft /></button>
           <div><b>{titulo}</b><small>{d ? `${d.codpro} · ${d.nompro}` : erro ? "" : "Carregando…"}</small></div>
         </header>
         <main className="corpo">
