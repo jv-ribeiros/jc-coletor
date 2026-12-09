@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowRightLeft, Boxes, ChevronDown, Menu, ClipboardCheck, FileCode2, History, KeyRound, Plug, Gauge, Undo2, PackageOpen, PackageCheck, Factory, LayoutGrid, LogOut, ScanBarcode, ShieldAlert, ShieldCheck, Shuffle, Warehouse } from "lucide-react";
 import { sair, useEmpresa } from "@/components/acesso";
 import { cx } from "@/components/ui";
+import { LogoEmpresa } from "@/components/logo";
 import { api, ls, sessao, type Row } from "@/lib/client";
 
 // Usuário logado (código e senha do Lieto). Mantém a assinatura antiga: [nome, setter sem efeito].
@@ -81,7 +82,7 @@ export function Topo({ children }: { children?: React.ReactNode }) {
       )}
       <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-3 px-4 sm:px-6">
         <Link href="/" className="flex items-center gap-2.5">
-          <span className="grid size-8 place-items-center rounded-lg bg-brand-800 text-white"><Boxes className="size-[18px]" /></span>
+          <LogoEmpresa className="h-8 max-w-[120px] rounded-md" reserva={<span className="grid size-8 place-items-center rounded-lg bg-brand-800 text-white"><Boxes className="size-[18px]" /></span>} />
           <span className="hidden leading-tight sm:block">
             <span className="block text-[14px] font-semibold tracking-tight">Operações</span>
             <span className="block whitespace-nowrap text-[11px] text-muted">{empresa ? `Lieto · ${empresa}` : "Lieto"}</span>

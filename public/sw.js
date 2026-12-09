@@ -9,7 +9,7 @@ self.addEventListener("push", (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { t: "Coletor", b: e.data ? e.data.text() : "" }; }
   const mostrar = self.registration.showNotification(d.t || "Coletor", {
-    body: d.b || "", tag: d.tag || "coletor", renotify: true, icon: "/icone-192.png", badge: "/icone-192.png", vibrate: [200, 100, 200], data: { url: d.url || "/coletor" },
+    body: d.b || "", tag: d.tag || "coletor", renotify: true, icon: "/marca/icone-192.png", badge: "/icone-192.png", vibrate: [200, 100, 200], data: { url: d.url || "/coletor" },
   });
   const confirmar = d.uid ? fetch(`/api/avisos/recebido/${encodeURIComponent(d.uid)}`, { cache: "no-store" }).catch(() => {}) : Promise.resolve();
   e.waitUntil(Promise.all([mostrar, confirmar]));

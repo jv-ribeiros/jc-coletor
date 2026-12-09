@@ -1,5 +1,6 @@
 "use client";
 // Porta de entrada: senha do usuário no Lieto. Protege a gestão e o coletor.
+import { LogoEmpresa } from "@/components/logo";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, Warehouse } from "lucide-react";
@@ -54,7 +55,7 @@ function Login() {
     <div className="min-h-dvh bg-brand-900 text-white">
       <div className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center px-6 py-10">
         <div className="flex items-center gap-3">
-          <span className="grid size-12 place-items-center rounded-2xl bg-white/10"><Warehouse className="size-6" /></span>
+          <LogoEmpresa className="h-12 max-w-[150px] rounded-lg" reserva={<span className="grid size-12 place-items-center rounded-2xl bg-white/10"><Warehouse className="size-6" /></span>} />
           <div><div className="text-xl font-semibold tracking-tight">Operações Lieto</div><div className="text-sm text-brand-100/70">{empresa}</div></div>
         </div>
         <form onSubmit={entrar} className="mt-10 space-y-4">
