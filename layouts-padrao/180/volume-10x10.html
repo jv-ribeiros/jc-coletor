@@ -4,6 +4,8 @@
 <!--
   Adesivo de volume 10 × 10 (Elgin, ribbon). Desenho aprovado: design/pages/impressoras_v4.html, com os ajustes da impressão de 02/12/2026:
   cidade em destaque, MAIOR que o cliente (é o destino da carga); razão social e cidade em negrito; pedido grande; sem área preta (ribbon).
+  Ajuste de 09/12/2026: cliente e cidade na MESMA célula, com o MESMO tamanho de letra, o maior que couber (é a escrita mais importante);
+  a célula ganhou o espaço das linhas de empresa e caixa.
   Campos: {{empresa}} {{razao}} {{cidade_empresa}} {{cliente}} {{cidade}} {{caixa}} {{total}} {{pedido}}
 -->
 <style>
@@ -11,8 +13,8 @@
 @font-face{font-family:RC;src:url(../fontes/RobotoCondensed-Regular.ttf);font-weight:400}
 *{box-sizing:border-box}
 html,body{margin:0;width:100mm;height:100mm;background:#fff;color:#000;font-family:RC,"Arial Narrow",Arial,sans-serif;text-transform:uppercase;overflow:hidden}
-/* moldura e linhas finas, cantos retos (a família das etiquetas de palete). Linhas: EMPRESA 15 · CLIENTE 24 · DESTINO 28 · CAIXA o resto */
-.et{position:absolute;inset:1.5mm;border:.5mm solid #000;display:grid;grid-template-rows:15mm 24mm 28mm 1fr}
+/* moldura e linhas finas, cantos retos (a família das etiquetas de palete). Linhas: EMPRESA 13 · CLIENTE/DESTINO 58 · CAIXA o resto */
+.et{position:absolute;inset:1.5mm;border:.5mm solid #000;display:grid;grid-template-rows:13mm 58mm 1fr}
 .et>div{display:flex;min-width:0;min-height:0;border-bottom:.35mm solid #000;overflow:hidden}
 .et>div:last-child{border-bottom:0}
 .em{flex-direction:column;justify-content:center;padding:0 1.6mm;gap:.8mm}
@@ -23,6 +25,10 @@ html,body{margin:0;width:100mm;height:100mm;background:#fff;color:#000;font-fami
 .lb span{writing-mode:vertical-rl;transform:rotate(180deg);font-size:2.2mm;font-weight:700;letter-spacing:.08em;white-space:nowrap}
 .vv{flex:1;min-width:0;display:flex;align-items:center;padding:0 1mm}
 .vv span{display:block;width:100%;font-weight:700;line-height:.95}
+/* cliente e cidade: um bloco só, mesma letra; a cidade logo abaixo, separada por um respiro */
+.dt{width:100%;font-weight:700;line-height:.95}
+.dt span{display:block;overflow-wrap:normal}
+.dt span+span{margin-top:.3em}
 .cx{flex:1;min-width:0;display:flex;align-items:center;justify-content:center}
 .cx span{font-weight:700;line-height:.8;white-space:nowrap}
 .pd{width:30%;flex:none;border-left:.35mm solid #000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.6mm}
@@ -31,8 +37,7 @@ html,body{margin:0;width:100mm;height:100mm;background:#fff;color:#000;font-fami
 </style></head><body>
 <div class="et">
   <div class="em"><b id="emp">{{empresa}}</b><span>{{razao}} · {{cidade_empresa}}</span></div>
-  <div><div class="lb"><span>CLIENTE</span></div><div class="vv"><span id="cli">{{cliente}}</span></div></div>
-  <div><div class="lb"><span>DESTINO</span></div><div class="vv"><span id="cid">{{cidade}}</span></div></div>
+  <div><div class="lb"><span>CLIENTE · DESTINO</span></div><div class="vv"><div class="dt" id="dst"><span>{{cliente}}</span><span>{{cidade}}</span></div></div></div>
   <div><div class="lb"><span>CAIXA</span></div><div class="cx"><span id="vol">{{caixa}}/{{total}}</span></div><div class="pd"><small>PEDIDO</small><b id="ped">{{pedido}}</b></div></div>
 </div>
 <script>
@@ -47,7 +52,19 @@ function cabe(el, max, min, linhas) {
   for (; f > min; f -= 0.25) {
     el.style.fontSize = f + "mm";
     const r = el.getBoundingClientRect();
-    if ((bloco ? el.scrollWidth <= el.clientWidth + 1 : r.width <= aw + 1) && r.height <= ah + 1 && (!(linhas > 1) || nLinhas() <= linhas)) break;
+    if ((bloco ? el.scrollWidth <= el.clientWidth + 1 : true) && r.width <= aw + 1 && r.height <= ah + 1 && (!(linhas > 1) || nLinhas() <= linhas)) break;
+  }
+  el.style.fontSize = f + "mm";
+  return f;
+}
+// a maior letra (mm) com que o bloco inteiro (várias linhas filhas) cabe no pai, sem palavra cortada na largura
+function cabeBloco(el, max, min) {
+  const p = el.parentElement, cs = getComputedStyle(p), n = (k) => parseFloat(cs[k]) || 0;
+  const ah = p.clientHeight - n("paddingTop") - n("paddingBottom");
+  let f = max;
+  for (; f > min; f -= 0.25) {
+    el.style.fontSize = f + "mm";
+    if (el.getBoundingClientRect().height <= ah + 1 && [...el.children].every((c) => c.scrollWidth <= c.clientWidth + 1)) break;
   }
   el.style.fontSize = f + "mm";
   return f;
@@ -55,8 +72,7 @@ function cabe(el, max, min, linhas) {
 document.fonts.ready.then(() => {
   const $ = (id) => document.getElementById(id);
   cabe($("emp"), 8, 4);
-  const c = cabe($("cid"), 20, 4, 2);       // a cidade primeiro: é o destaque
-  cabe($("cli"), Math.min(15, c * 0.8), 3, 2); // o cliente fica menor que a cidade
+  cabeBloco($("dst"), 24, 3);               // cliente e cidade: a mesma letra, a maior que couber
   cabe($("vol"), 26, 8);
   cabe($("ped"), 10, 4);
 });

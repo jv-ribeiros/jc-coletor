@@ -1,6 +1,6 @@
 "use client";
 // Folhas dos paletes (meia A4 por palete, duas por página com linha de corte), impressas pelo coletor (impressora do Android).
-// Desenho aprovado: design/pages/etiquetas-avulsas_v2.html — para ler do chão, a 5–6 m: NOME em cima, VALIDADE na faixa preta,
+// Desenho aprovado: design/pages/etiquetas-avulsas_v2.html — para ler do chão, a 5–6 m: NOME e CÓDIGO em cima (o código é o adesivado nas caixas), VALIDADE na faixa preta,
 // QUANTIDADE e PALETE n/N, e o miúdo (código, lote, data, origem, EAN) no rodapé.
 // Usada pela produção (Produção › apontamento › Folhas dos paletes) e pelo recebimento (Etiquetas › Recebimento).
 // Divide pela montagem do cadastro (camadas × caixas por camada): N folhas cheias + a da sobra; só muda a quantidade e o nº do palete.
@@ -10,7 +10,7 @@
 // sem nenhuma, sai a meia folha A4 pela impressora do Android, como antes.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, CircleAlert, LoaderCircle, Printer } from "lucide-react";
-import { cx, useToast } from "@/components/ui";
+import { cx, useConfirm, useToast } from "@/components/ui";
 import { useVoltarAparelho } from "@/components/coletor";
 import { api, fq } from "@/lib/client";
 import { fontePalete } from "@/lib/fonte-palete";
@@ -29,12 +29,16 @@ export type DadosFolha = {
   guardada: string;                     // dica para validade digitada ("Fica guardada nesta produção…")
   faixa: string;                        // linha embaixo da conta (origem: produção nº, lote, data)
   rodape: string[];                     // as duas linhas miúdas da folha
+  impresso?: string | null;             // já saiu antes (quem e quando): avisa na tela e pergunta antes de repetir
 };
 
-export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
+export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao, recebimento, jaImpresso }: {
   titulo: string; d: DadosFolha | null; erro: string; voltar: () => void; funcao: "producao" | "recebimento";
-  registrar: (iso: string, folhas: number) => Promise<void>; // guarda a validade e deixa no histórico
+  registrar: (iso: string, folhas: number, peloAparelho: boolean) => Promise<void>; // guarda a validade e deixa no histórico
+  recebimento?: { id: number; chave: string; qtd: number }; // o que está sendo impresso: o servidor marca quando a impressora aceita
+  jaImpresso?: () => Promise<string | null>; // confere na hora de imprimir (outro coletor pode ter impresso nesse meio-tempo)
 }) {
+  const { confirmar, dialogo } = useConfirm(), trava = useRef(false); // trava: dois toques seguidos não imprimem duas vezes
   const toast = useToast(), volta = useVoltarAparelho(voltar);
   const [por, setPor] = useState(""), [cam, setCam] = useState(""), [cx_, setCx] = useState(""), [salvar, setSalvar] = useState(true), [comSobra, setComSobra] = useState(true), [oc, setOc] = useState(false);
   const [val, setVal] = useState(""), [semVal, setSemVal] = useState(false), [cadSalvo, setCadSalvo] = useState<DadosFolha["palete"]>(null);
@@ -67,33 +71,38 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
     : demais ? `Mais de ${LIMITE} folhas: confira o “por palete”` : !iso ? (val ? "Validade incompleta" : "Informe a validade para imprimir") : "";
   // as folhas diferentes entre si (a cheia e a da sobra): a prévia e a medida das letras usam uma de cada
   const tipos = [...new Map(folhas.map((f) => [f.qtd, { qtd: f.qtd, pal: f.pal, n: folhas.filter((g) => g.qtd === f.qtd).length }])).values()];
-  const { ref: medida, tam } = useTamanhos(`${d?.nompro}|${d?.unipro}|${textoVal}|${total}|${tipos.map((t) => t.qtd).join(",")}`);
+  const { ref: medida, tam } = useTamanhos(`${d?.nompro}|${d?.codpro}|${d?.unipro}|${textoVal}|${total}|${tipos.map((t) => t.qtd).join(",")}`);
 
   async function imprimir() {
-    if (!d || falta || !iso) return;
-    setOc(true);
+    if (!d || falta || !iso || trava.current) return;
+    trava.current = true; setOc(true);
+    let noAparelho = false;
     try {
+      const ja = jaImpresso ? await jaImpresso().catch(() => d.impresso || null) : null;
+      if (ja && !(await confirmar({ titulo: "Imprimir de novo?", texto: ja, acao: "Imprimir" }))) return;
       if (!cad && salvar) {
         try { await api(`cadastro/${encodeURIComponent(d.codpro)}/palete`, { camadas: Number(cam), caixas: Number(cx_) }); setCadSalvo({ camadas: Number(cam), caixas: Number(cx_) }); setPor(String(Number(cam) * Number(cx_))); toast("Montagem salva no cadastro."); }
         catch (e) { toast(`Não salvou no cadastro: ${(e as Error).message} As folhas saem do mesmo jeito.`, "erro"); }
       }
-      try { await registrar(iso, folhas.length); }
+      try { await registrar(iso, folhas.length, !impressora); }
       catch (e) { toast(`Não registrou a impressão: ${(e as Error).message} As folhas saem do mesmo jeito.`, "erro"); }
       if (impressora && a4) {
         if (!papel.current) throw new Error("As folhas ainda não estão prontas. Tente de novo.");
-        const r = await api<{ ok: boolean; n: number; erro?: string; segundos?: number }>("etiquetas/folhas-a4", { funcao, titulo: d.nompro || d.codpro, folhas: folhas.length, html: await paginaA4(papel.current) });
+        const r = await api<{ ok: boolean; n: number; erro?: string; segundos?: number }>("etiquetas/folhas-a4", { funcao, recebimento, titulo: d.nompro || d.codpro, folhas: folhas.length, html: await paginaA4(papel.current) });
         toast(r.ok ? `${r.n} ${r.n === 1 ? "folha enviada" : "folhas enviadas"} para ${impressora} em ${r.segundos} s.` : `Não saiu: ${r.erro}`, r.ok ? undefined : "erro");
         return;
       }
       if (impressora) {
-        const r = await api<{ ok: boolean; n: number; erro?: string; segundos?: number }>("etiquetas/paletes", { funcao, titulo: d.nompro, folhas: folhas.map((f) => ({
+        const r = await api<{ ok: boolean; n: number; erro?: string; segundos?: number }>("etiquetas/paletes", { funcao, recebimento, titulo: d.nompro, folhas: folhas.map((f) => ({
           produto: d.nompro || d.codpro, codigo: d.codpro, unidade: d.unipro, validade: textoVal, quantidade: fq(f.qtd), palete: f.pal, rodape1: d.rodape[0] || "", rodape2: d.rodape[1] || "", ean: d.ean || "" })) });
         toast(r.ok ? `${r.n} ${r.n === 1 ? "etiqueta enviada" : "etiquetas enviadas"} para ${impressora} em ${r.segundos} s.` : `Não saiu: ${r.erro}`, r.ok ? undefined : "erro");
         return;
       }
-    } catch (e) { toast((e as Error).message, "erro"); return; } finally { setOc(false); }
-    // dá tempo de o React desenhar as folhas antes de abrir a impressão
+      noAparelho = true;
+    } catch (e) { toast((e as Error).message, "erro"); return; } finally { if (!noAparelho) { trava.current = false; setOc(false); } }
+    // dá tempo de o React desenhar as folhas antes de abrir a impressão; o botão só volta depois, para o 2º toque não abrir outra
     setTimeout(() => window.print(), 50);
+    setTimeout(() => { trava.current = false; setOc(false); }, 3000);
   }
 
   // dica embaixo do campo: de onde veio a validade, ou o que falta
@@ -125,6 +134,8 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
               <div className="text-[19px] font-bold leading-tight">{fq(d.qtd)} {d.unipro}{div?.folhas.length ? ` = ${div.cheios ? `${div.cheios} ${div.cheios === 1 ? "palete" : "paletes"} de ${fq(porPalete)}` : "palete incompleto"}${div.cheios && div.sobra ? ` + ${fq(div.sobra)}` : ""}` : ""}</div>
               <div className="mt-1 text-[14px] opacity-90">{d.faixa}</div>
             </div>
+
+            {d.impresso && <div className="aviso-a"><b className="block">Já foi impresso</b>{d.impresso}</div>}
 
             {/* validade primeiro: é o que mais importa na folha */}
             <label className="block"><span className="mb-1 block text-[14px] font-semibold text-muted">Validade</span>
@@ -165,6 +176,7 @@ export function FolhasPaletes({ titulo, d, erro, voltar, registrar, funcao }: {
             </button>
           </div>
         )}
+        {dialogo}
       </div>
 
       {/* medida das letras: uma folha de cada tipo, em tamanho real, fora da tela. O palete mede com o maior nº ("12/12"). */}
@@ -218,8 +230,8 @@ async function paginaA4(el: HTMLElement) {
 }
 
 // tamanho das letras, em pt: nome, validade, palete e, por quantidade, a quantidade
-type Tam = { nm: number; va: number; pl: number; q: Record<string, number> };
-const MAX = { nm: 72, va: 104, pl: 90, q: 100 };
+type Tam = { nm: number; cd: number; va: number; pl: number; q: Record<string, number> };
+const MAX = { nm: 72, cd: 96, va: 104, pl: 90, q: 100 };
 
 // Cada texto cresce até encher a célula (nome em até 2 linhas; o resto numa linha). Mede nas folhas fora da tela, depois de a
 // fonte carregar (senão mede a fonte reserva).
@@ -235,7 +247,7 @@ function useTamanhos(chave: string) {
     const um = (sel: string, max: number, linha: boolean) => { const e = el.querySelector<HTMLElement>(sel); return e ? caber(e, max, linha) : max; };
     const q: Record<string, number> = {};
     for (const fo of el.querySelectorAll<HTMLElement>(".fo")) { const e = fo.querySelector<HTMLElement>(".qt .valor"); if (e) q[fo.dataset.q!] = caber(e, MAX.q, true); }
-    setTam({ nm: um(".nm", MAX.nm, false), va: um(".va .valor", MAX.va, true), pl: um(".pl .valor", MAX.pl, true), q });
+    setTam({ cd: um(".cd .valor", MAX.cd, true), nm: um(".nm", MAX.nm, false), va: um(".va .valor", MAX.va, true), pl: um(".pl .valor", MAX.pl, true), q });
   }, [chave, fonte]);
   return { ref, tam };
 }
@@ -268,7 +280,7 @@ function MeiaFolha({ d, qtd, pal, validade, tam }: { d: DadosFolha; qtd: number;
   return (
     <div className={cx("fo", !validade && "sv")} data-q={qtd}>
       <div className="g">
-        <div className="pr"><div className="nm" style={pt(tam?.nm)}>{d.nompro || d.codpro}</div></div>
+        <div className="pr"><div className="nm" style={pt(tam?.nm)}>{d.nompro || d.codpro}</div><div className="cd"><span className="lb">Código</span><div className="valor" style={pt(tam?.cd)}>{d.codpro}</div></div></div>
         <div className="va"><span className="lb">Validade</span><div className="valor" style={pt(tam?.va)}>{validade}</div></div>
         <div className="qp">
           <div className="qt"><span className="lb">Qtd</span><div className="valor" style={pt(tam?.q[String(qtd)])}>{fq(qtd)}<small>{d.unipro}</small></div></div>

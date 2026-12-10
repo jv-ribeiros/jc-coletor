@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS recebimentos (id INTEGER PRIMARY KEY, pedido INTEGER 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_rec_aberto ON recebimentos (pedido) WHERE status IN ('CONTANDO','RECONTANDO');
 CREATE UNIQUE INDEX IF NOT EXISTS ux_rec_nota ON recebimentos (nota_numdoc) WHERE nota_numdoc IS NOT NULL AND status <> 'CANCELADO';
 CREATE TABLE IF NOT EXISTS rec_leituras (uid TEXT PRIMARY KEY, rec_id INTEGER, codpro TEXT, codigo TEXT, qtd REAL, modo TEXT, validade TEXT, lote TEXT, etapa INTEGER, usuario TEXT, em TEXT);
+CREATE TABLE IF NOT EXISTS rec_impressoes (id INTEGER PRIMARY KEY, rec_id INTEGER NOT NULL, chave TEXT NOT NULL, qtd REAL, folhas INTEGER, usuario TEXT, em TEXT);
 CREATE TABLE IF NOT EXISTS sem_validade (codpro TEXT PRIMARY KEY, por TEXT, em TEXT);
 CREATE TABLE IF NOT EXISTS sessoes (token TEXT PRIMARY KEY, codfun INTEGER, nome TEXT, nomfun TEXT, criado_em TEXT, visto_em TEXT);
 CREATE TABLE IF NOT EXISTS inv_fixas (id INTEGER PRIMARY KEY, nome TEXT NOT NULL, regra TEXT NOT NULL, inicio TEXT NOT NULL, ultima TEXT, codemp INTEGER, nomemp TEXT, escopo TEXT,

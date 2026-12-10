@@ -6,8 +6,9 @@
 // Validade na 1ª leitura de cada produto: só números, a tela põe as barras; vale para as próximas leituras dele (a tarja preta).
 // Fora do pedido pergunta e conta marcado; código sem cadastro anota e segue. Nada disto vai para o Lieto: a nota é ligada no painel.
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Check, ChevronLeft, CircleCheck, Delete, Layers, Menu, PackageOpen, ScanBarcode, X } from "lucide-react";
+import { Check, ChevronLeft, CircleCheck, Delete, Layers, Menu, PackageOpen, Printer, ScanBarcode, X } from "lucide-react";
 import { cx, useConfirm, useToast } from "@/components/ui";
 import { bip, novoUid } from "@/components/movimentos";
 import { BotaoG, Cabecalho, Esqueleto, Tela, useVoltarAparelho } from "@/components/coletor";
@@ -223,13 +224,14 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
       <div className="vazio"><CircleCheck /><b>{ok ? "Recebimento conferido" : c.status === "ENCERRADO" ? "Recebimento encerrado" : "Recebimento cancelado"}</b>
         {ok && <>{c.lidos} {c.lidos === 1 ? "produto lido" : "produtos lidos"}. {c.divergentes ? `${c.divergentes} ${c.divergentes === 1 ? "ficou" : "ficaram"} com diferença: o escritório já vê.` : "Tudo bateu com o pedido."}</>}</div>
       <div className="cx"><div className="kv !mt-0"><span>Conferido por</span><b className="text-right">{c.usuario}</b>{ini && <><span>Das</span><b className="text-right tabular">{ini}{fimH && ` às ${fimH}`}</b></>}<span>Nota</span><b className="text-right">{c.nota || "não bipada"}</b></div></div>
+      {c.status !== "CANCELADO" && <Chegou id={c.id} />}
     </Tela>
   ); }
 
   if (tela === "recontar") return (
     <Tela titulo={`Pedido ${fq(c.pedido)}`} sub="Contagem fechada" voltar={sair} rodape={<BotaoG onClick={() => { setSel(itens.find((i) => !i.contado)?.codpro || itens[0]?.codpro || ""); setMsg({ t: "", k: "" }); setTela("contar"); }}>{itens.some((i) => i.contado) ? "Continuar a recontagem" : `Recontar ${itens.length === 1 ? "o produto" : `os ${itens.length}`}`}</BotaoG>}>
       <div className="aviso-a"><b className="block text-[18px]">{itens.length} {itens.length === 1 ? "produto para recontar" : "produtos para recontar"}</b>Conte de novo, do zero. Você não vê quanto deu antes.</div>
-      {itens.map((i) => <div key={i.codpro} className="linha"><div><b className="!text-[16px]">{i.nompro}</b><small>Cód. {i.codpro} · {i.unipro}{i.contado ? " · recontado" : ""}</small></div></div>)}
+      {itens.map((i) => <div key={i.codpro} className="linha"><span className="codp m">{i.codpro}</span><div><b className="!text-[16px]">{i.nompro}</b><small>{i.unipro}{i.contado ? " · recontado" : ""}</small></div></div>)}
     </Tela>
   );
 
@@ -268,7 +270,8 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
       {!l.length && <div className="vazio"><b>{busca ? "Nada com esse nome" : "Nada lido ainda"}</b>{busca ? "" : "Leia o primeiro produto."}</div>}
       {[...l].sort((a, b) => Number(ok(a)) - Number(ok(b))).map((i) => (
         <button key={i.codpro} className="linha" onClick={() => { setSel(i.codpro); setPerg(null); setMsg({ t: "", k: "" }); setTela("contar"); }}>
-          <div><b className="!text-[16px]">{i.nompro}</b><small>{i.semcad ? `Sem cadastro · ${i.codigos[0]}` : [i.fora ? "fora do pedido" : i.codpro, i.falta && "não veio o resto", ...Object.keys(i.vals).map(nomeVal)].filter(Boolean).join(" · ")}</small></div>
+          {!i.semcad && <span className="codp m">{i.codpro}</span>}
+          <div><b className="!text-[16px]">{i.nompro}</b><small>{i.semcad ? `Sem cadastro · ${i.codigos[0]}` : [i.fora ? "fora do pedido" : "", i.falta && "não veio o resto", ...Object.keys(i.vals).map(nomeVal)].filter(Boolean).join(" · ")}</small></div>
           <span className={cx("pilula tabular", ok(i) && "verde", i.falta && "rosa")}>{fq(i.contado)}{cq && !i.fora && !i.semcad ? ` / ${fq(i.qtd)}` : ""}</span></button>))}
     </Tela>
   ); }
@@ -287,13 +290,13 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
       <div className="corpo">
         <div className="barra"><i style={{ width: `${tot ? Math.min(100, (feito / tot) * 100) : 0}%` }} /></div>
         {perg ? <div className={cx("foco", tom)}>
-          <div className="rot">{perg.tipo === "fora" ? "Não está no pedido" : "Código sem cadastro no Lieto"}</div>
+          <div className="rot"><span>{perg.tipo === "fora" ? "Não está no pedido" : "Código sem cadastro no Lieto"}</span>{perg.tipo === "fora" && <span className="codp">{perg.produto.codpro}</span>}</div>
           <div className="nome">{perg.tipo === "fora" ? perg.produto.nompro : perg.codigo}</div>
           <div className="qtd tabular">{perg.tipo === "fora" ? "0" : "—"}{perg.tipo === "fora" && <i>{perg.produto.unipro}</i>}</div>
           <div className="vd vz" />
           <div className="diz">{perg.tipo === "fora" ? "Contar assim mesmo?" : "Separe e avise o escritório"}</div>
         </div> : <div className={cx("foco", tom)}>
-          <div className="rot">{!at ? "Nada lido ainda" : rec ? "Conte este produto" : at.fora ? "Fora do pedido" : at.semcad ? "Sem cadastro" : "Último lido"}</div>
+          <div className="rot"><span>{!at ? "Nada lido ainda" : rec ? "Conte este produto" : at.fora ? "Fora do pedido" : at.semcad ? "Sem cadastro" : "Último lido"}</span>{at && !at.semcad && <span className="codp">{at.codpro}</span>}</div>
           <div className="nome">{at ? (at.semcad ? at.codigos[0] : at.nompro) : "Leia o primeiro produto"}</div>
           <div className="qtd tabular">{at ? fq(at.contado) : "—"}{falta != null && <i>de {fq(at!.qtd)}</i>}{at?.unipro && <i>{at.unipro}</i>}</div>
           <div className={cx("vd", (!at || at.semcad || !vAt) && "vz")}>{vAt ? nomeVal(chaveVal(vAt)) : "."}</div>
@@ -322,6 +325,17 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
       {dialogo}
     </div>
   );
+}
+
+// Fim do recebimento: o código de cada produto em destaque (é o adesivado nas caixas) e o caminho para imprimir a identificação
+function Chegou({ id }: { id: number }) {
+  const [g, setG] = useState<Row[]>([]);
+  useEffect(() => { api<Row>(`etiquetas/recebimento/${id}`).then((r) => setG(r.grupos)).catch(() => {}); }, [id]);
+  if (!g.length) return null;
+  return <>
+    <Link href={`/coletor/etiquetas?aba=recebimento&rec=${id}`} className="bt2 flex items-center justify-center gap-2"><Printer className="size-6" />Imprimir etiquetas</Link>
+    {g.map((x) => <div key={x.chave} className="linha"><span className="codp m">{x.codpro}</span><div><b className="!text-[16px]">{x.nompro}</b><small>{fq(x.qtd)} {x.unipro}{x.impresso ? " · já impresso" : ""}</small></div></div>)}
+  </>;
 }
 
 // Código sem cadastro → de qual produto do pedido ele é. Quem ainda falta vem primeiro. Caixa (DUN) diz quantas unidades tem.

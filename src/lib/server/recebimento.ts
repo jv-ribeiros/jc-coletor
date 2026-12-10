@@ -187,18 +187,37 @@ export function etiquetas(id: number) {
   const r = ler(id);
   if (!VALIDOS.includes(r.status)) throw new Erro("Este recebimento ainda não terminou: as folhas saem depois de conferido.", 409);
   const sv = semValidade(r.itens.map((i) => i.codpro)), grupos: Row[] = [];
+  // última impressão de cada grupo. Se a quantidade mudou (nova contagem), a folha antiga não vale e não conta como impressa.
+  const imp = new Map((db().prepare("SELECT chave, qtd, folhas, usuario, em FROM rec_impressoes WHERE rec_id = ? ORDER BY id").all(id) as Row[]).map((x) => [x.chave as string, x]));
   for (const i of r.itens.filter((x) => !x.semcad && final(x) > 0)) {
     const vs = Object.entries(valsFinal(i)).filter(([, q]) => q > 0);
     for (const [k, q] of vs.length ? vs : [["|", final(i)] as [string, number]]) {
       const [validade, lote] = k.split("|");
-      grupos.push({ codpro: i.codpro, nompro: i.nompro, unipro: i.unipro, qtd: r4(q), validade: validade || (sv.has(i.codpro) ? "sem" : null), lote: lote || "",
+      const ch = `${i.codpro}|${k}`, x = imp.get(ch);
+      grupos.push({ chave: ch, impresso: x && r4(x.qtd) === r4(q) ? { em: x.em, usuario: x.usuario, folhas: x.folhas } : null, codpro: i.codpro, nompro: i.nompro, unipro: i.unipro, qtd: r4(q), validade: validade || (sv.has(i.codpro) ? "sem" : null), lote: lote || "",
         ean: i.codigos.find((c) => /^\d{13}$/.test(c)) || "", palete: palete(i.codpro) });
     }
   }
   return { id: r.id, pedido: r.pedido, fornecedor: r.fornecedor, nota: r.nota ? JSON.parse(r.nota).numnot : null, em: r.fechado_em || r.criado_em, grupos };
 }
+function marcarImpresso(id: number, b: Row, folhas: number, u: Usuario) {
+  db().prepare("INSERT INTO rec_impressoes (rec_id, chave, qtd, folhas, usuario, em) VALUES (?,?,?,?,?,?)").run(id, String(b.chave), Number(b.qtd) || 0, folhas, u.nome, agora());
+}
+// Impressão pelo servidor: marca o grupo quando a impressora aceita (mesmo que o coletor perca a resposta) e não deixa o mesmo grupo
+// entrar duas vezes ao mesmo tempo (segundo toque, ou outro coletor enquanto a primeira ainda está saindo).
+const saindo = new Set<string>();
+export async function imprimirMarcando<T extends { ok: boolean; n: number }>(b: Row, u: Usuario, imprimir: () => Promise<T>): Promise<T> {
+  const x = b.recebimento as Row | undefined, id = Number(x?.id) || 0;
+  if (b.funcao !== "recebimento" || !id || !x?.chave) return imprimir();
+  ler(id);
+  const k = `${id}#${x.chave}`;
+  if (saindo.has(k)) throw new Erro("Este produto já está sendo impresso. Espere sair.", 409);
+  saindo.add(k);
+  try { const r = await imprimir(); if (r.ok) marcarImpresso(id, x, r.n, u); return r; } finally { saindo.delete(k); }
+}
 export function etiquetasImpressas(id: number, b: Row, u: Usuario) {
   ler(id);
+  if (b.marcar && b.chave) marcarImpresso(id, b, Math.max(0, Math.floor(Number(b.folhas) || 0)), u);
   evento("recebimento", id, u, "IMPRIMIU FOLHAS DOS PALETES", `${String(b.nompro || b.codpro || "")} · ${Math.max(0, Math.floor(Number(b.folhas) || 0))} folha(s) · ${b.validade === "sem" ? "sem validade" : `validade ${String(b.validade || "").split("-").reverse().join("/")}`}`);
   return { ok: true };
 }

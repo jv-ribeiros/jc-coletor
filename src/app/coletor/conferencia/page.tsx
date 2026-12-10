@@ -139,7 +139,7 @@ function Ficha({ n, voltar, comecar, oc }: { n: number; voltar: () => void; come
         <div className="cx"><h3>{comPcp ? "PCP do Lieto" : "Andamento no Lieto"}</h3><div className="tm">{etapas.map(([nome, data, f], k) => <div key={nome} className={cx(f && "f1", k === prox && "ag")}><i />{nome}<small>{data || "—"}</small></div>)}</div></div>
         {d.obs && <div className="cx"><h3>Observação do pedido</h3><div className="whitespace-pre-wrap">{d.obs}</div></div>}
         <div className="cx"><h3>Itens · em ordem de local</h3>{!d.lista.length && <div>Sem itens.</div>}
-          {(d.lista as Row[]).map((i) => <div key={i.codpro} className="it"><span>{i.local || "—"}</span><span>{i.nompro}</span><b>{fq(i.qtd)} {i.unipro}</b></div>)}</div>
+          {(d.lista as Row[]).map((i) => <div key={i.codpro} className="it"><span>{i.local || "—"}</span><span className="codp m">{i.codpro}</span><span>{i.nompro}</span><b>{fq(i.qtd)} {i.unipro}</b></div>)}</div>
       </>}
     </Tela>
   );
@@ -331,7 +331,7 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
   );
   if (tela === "volumes") return <Volumes pedidos={c.pedidos || [c.pedido]} voltar={() => setTela("contar")} concluir={(v) => fechar(v)} oc={oc} />;
   if (tela === "teclado" && at) return (
-    <Tela titulo="Quantidade" sub={at.nompro} voltar={() => setTela("contar")} rodape={<BotaoG disabled={num === "" || isNaN(Number(num.replace(",", ".")))} onClick={() => { const n = r4(Number(num.replace(",", "."))); setTela("contar"); contar(at, n, "fixa", sep ? `Salvo: ${fq(n)} de ${fq(at.qtd)}` : "Quantidade digitada"); }}>{sep ? "Salvar" : "Confirmar"}</BotaoG>}>
+    <Tela titulo="Quantidade" sub={`${at.codpro} · ${at.nompro}`} voltar={() => setTela("contar")} rodape={<BotaoG disabled={num === "" || isNaN(Number(num.replace(",", ".")))} onClick={() => { const n = r4(Number(num.replace(",", "."))); setTela("contar"); contar(at, n, "fixa", sep ? `Salvo: ${fq(n)} de ${fq(at.qtd)}` : "Quantidade digitada"); }}>{sep ? "Salvar" : "Confirmar"}</BotaoG>}>
       <div className="visor tabular">{num || "0"}<small>{sep ? `/ ${fq(at.qtd)} ` : ""}{at.unipro}</small></div>
       <div className="teclas">{["1", "2", "3", "4", "5", "6", "7", "8", "9", ",", "0", "⌫"].map((k) => <button key={k} aria-label={k === "⌫" ? "Apagar" : k} onMouseDown={(e) => e.preventDefault()} onClick={() => setNum((v) => (k === "⌫" ? v.slice(0, -1) : k === "," && (!v || v.includes(",")) ? v : (v + k).slice(0, 10)))}>{k === "⌫" ? <Delete /> : k}</button>)}</div>
     </Tela>
@@ -340,7 +340,7 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
     <Tela titulo="Itens" sub={sep ? `${itens.length - restam} de ${itens.length} prontos` : `${lidos} lidos`} voltar={() => setTela("contar")}>
       <div className="campo-ic"><ScanBarcode /><input placeholder="Procurar pelo nome" value={busca} onChange={(e) => setBusca(e.target.value)} /></div>
       {[...itens].sort((a, b) => Number(pronto(a)) - Number(pronto(b))).filter((i) => q.every((w) => `${i.nompro} ${i.codpro}`.toUpperCase().includes(w))).map((i) => (
-        <button key={i.codpro} className="linha" onClick={() => { clearTimeout(avancar.current); setSel(i.codpro); setMsg({ t: "", k: "" }); setTela("contar"); }}><div><b className="!text-[16px]">{i.nompro}</b><small>{sep ? `${i.local || "sem local"}${i.falta ? " · não tem" : ""}` : i.codpro}</small></div><span className={cx("pilula tabular", pronto(i) && !i.falta && "verde", i.falta && "rosa")}>{fq(i.contado)}{sep ? ` / ${fq(i.qtd)}` : ""}</span></button>))}
+        <button key={i.codpro} className="linha" onClick={() => { clearTimeout(avancar.current); setSel(i.codpro); setMsg({ t: "", k: "" }); setTela("contar"); }}><span className="codp m">{i.codpro}</span><div><b className="!text-[16px]">{i.nompro}</b><small>{sep ? `${i.local || "sem local"}${i.falta ? " · não tem" : ""}` : i.unipro}</small></div><span className={cx("pilula tabular", pronto(i) && !i.falta && "verde", i.falta && "rosa")}>{fq(i.contado)}{sep ? ` / ${fq(i.qtd)}` : ""}</span></button>))}
       <Observacao valor={obs} mudar={setObs} />
     </Tela>
   ); }
@@ -359,7 +359,7 @@ function Contagem({ inicial, sair }: { inicial: Row; sair: () => void }) {
         <div className="barra"><i style={{ width: `${tot ? Math.min(100, (feito / tot) * 100) : 0}%` }} /></div>
         {/* alturas fixas: o aviso troca de cor no mesmo lugar, nada empurra os botões */}
         <div className={cx("foco", msg.k)}>
-          <div className="onde">{sep ? at?.local ? <><small>Vá até</small><b>{at.local}</b></> : <small>Sem local cadastrado</small> : <small>{at ? "Último lido" : "Nada lido ainda"}</small>}</div>
+          <div className="onde">{sep ? at?.local ? <><small>Vá até</small><b>{at.local}</b></> : <small>Sem local cadastrado</small> : <small>{at ? "Último lido" : "Nada lido ainda"}</small>}{at && <span className="codp">{at.codpro}</span>}</div>
           <div className="nome">{at?.nompro || "Leia o primeiro produto"}</div>
           <div className="qtd tabular">{at ? fq(at.contado) : "—"}{sep && at && <i>/ {fq(at.qtd)}</i>}{at && <i>{at.unipro}</i>}</div>
           <div className="diz">{off ? `Sem rede: ${fila.length} guardada(s)` : msg.t || (!sep ? "Leia o código" : at && pronto(at) ? "Completo" : c.bipar ? "Bipe o produto" : "Confirme o produto")}</div>

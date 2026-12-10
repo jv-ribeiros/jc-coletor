@@ -123,15 +123,18 @@ function Producao() {
 
 // ---------- Recebimento ----------
 function Recebimento() {
-  const b = useBusca<Row[]>((q) => `etiquetas/recebimentos?q=${encodeURIComponent(q)}`), [sel, setSel] = useState<Row | null>(null), [g, setG] = useState<Row | null>(null), [erro, setErro] = useState("");
+  // ?rec=: o recebimento aberto fica no endereço, para voltar da impressão na lista de produtos dele (e vir direto do fim do recebimento)
+  const rec = Number(useSearchParams().get("rec") || 0), b = useBusca<Row[]>((q) => `etiquetas/recebimentos?q=${encodeURIComponent(q)}`), [sel, setSelEstado] = useState<Row | null>(rec ? { id: rec } : null), [g, setG] = useState<Row | null>(null), [erro, setErro] = useState("");
+  const setSel = (r: Row | null) => { setSelEstado(r); window.history.replaceState(null, "", `/coletor/etiquetas?aba=recebimento${r ? `&rec=${r.id}` : ""}`); };
   useEffect(() => { setG(null); setErro(""); if (sel) api<Row>(`etiquetas/recebimento/${sel.id}`).then(setG).catch((e) => setErro((e as Error).message)); }, [sel]);
   if (sel) return <>
-    <button className="linha" onClick={() => setSel(null)}><div><b>Pedido {sel.pedido}</b><small>{sel.fornecedor}{sel.nota ? ` · NF ${sel.nota}` : ""} · trocar</small></div></button>
+    <button className="linha" onClick={() => setSel(null)}><div><b>Pedido {(g || sel).pedido}</b><small>{(g || sel).fornecedor}{(g || sel).nota ? ` · NF ${(g || sel).nota}` : ""} · trocar</small></div></button>
     {erro && <div className="aviso-a">{erro}</div>}
     <div className="secao">Escolha o produto</div>
     {!g && !erro ? <Esqueleto n={3} /> : g?.grupos?.map((x: Row, k: number) => (
       <Link key={k} href={`/coletor/etiquetas/recebimento/${sel.id}/${k}`} className="linha">
-        <div><b>{x.nompro}</b><small>{fq(x.qtd)} {x.unipro} · {x.validade === "sem" ? "sem validade" : x.validade ? `validade ${x.validade.split("-").reverse().join("/")}` : "validade não lida"}{x.lote ? ` · lote ${x.lote}` : ""}</small></div><ChevronRight />
+        <span className="codp m">{x.codpro}</span>
+        <div><b>{x.nompro}</b><small>{x.impresso ? `Já impresso ${x.impresso.em.slice(8, 10)}/${x.impresso.em.slice(5, 7)} ${x.impresso.em.slice(11, 16)} · ` : ""}{fq(x.qtd)} {x.unipro} · {x.validade === "sem" ? "sem validade" : x.validade ? `validade ${x.validade.split("-").reverse().join("/")}` : "validade não lida"}{x.lote ? ` · lote ${x.lote}` : ""}</small></div><ChevronRight />
       </Link>))}
   </>;
   return <>

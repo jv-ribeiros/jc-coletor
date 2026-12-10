@@ -177,6 +177,10 @@ body.coletor button, body.coletor a, body.coletor label { touch-action: manipula
 .leitor { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
 .foco { background: #fff; border-radius: 28px; padding: 14px 18px; height: clamp(220px, 39dvh, 310px); display: flex; flex-direction: column; transition: background .15s; }
 .foco.ok { background: #e2f3ea; } .foco.er { background: #fdeaee; }
+/* código do produto em destaque: é o adesivado nas caixas da separação */
+.codp { flex: none; background: #1a1f26; color: #fff; border-radius: 10px; padding: 3px 12px; font-size: 26px; line-height: 1.15; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.codp.m { font-size: 19px; padding: 4px 9px; } .it .codp.m { font-size: 15.5px; padding: 1px 7px; align-self: flex-start; border-radius: 7px; }
+.foco .codp { margin-left: auto; align-self: center; }
 .foco .onde { display: flex; align-items: baseline; gap: 10px; height: 42px; overflow: hidden; white-space: nowrap; } .foco .onde small { font-size: 15px; color: var(--color-muted); } .foco .onde b { font-size: 32px; letter-spacing: -.02em; overflow: hidden; text-overflow: ellipsis; }
 .foco .nome { font-size: 18px; font-weight: 600; line-height: 1.25; height: 46px; overflow: hidden; flex: none; }
 .foco .qtd { flex: 1; min-height: 0; display: flex; align-items: baseline; align-content: center; justify-content: center; flex-wrap: wrap; font-size: clamp(56px, 11dvh, 88px); font-weight: 700; letter-spacing: -.04em; line-height: 1; gap: 10px; }
@@ -188,7 +192,7 @@ body.coletor button, body.coletor a, body.coletor label { touch-action: manipula
 .teclas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; } .teclas button { min-height: clamp(64px, 10dvh, 80px); border-radius: 24px; background: #fff; font-size: 32px; font-weight: 600; display: grid; place-items: center; } .teclas svg { width: 32px; height: 32px; }
 /* Recebimento (design/pages/recebimento_v2.html): o cartão mantém a altura; a tarja preta é a validade das próximas leituras */
 .foco.am { background: #fdf3dc; }
-.foco .rot { font-size: 14.5px; font-weight: 600; color: var(--color-muted); height: 20px; flex: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .foco.er .rot { color: #a51d39; } .foco.am .rot { color: #8a5a00; }
+.foco .rot { font-size: 14.5px; font-weight: 600; color: var(--color-muted); height: 36px; display: flex; align-items: center; gap: 10px; flex: none; overflow: hidden; white-space: nowrap; } .foco.er .rot { color: #a51d39; } .foco.am .rot { color: #8a5a00; }
 .foco .vd { align-self: center; flex: none; font-size: 15px; font-weight: 700; background: #1a1f26; color: #fff; border-radius: 12px; padding: 6px 12px; margin-bottom: 8px; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .foco .vd.vz { visibility: hidden; }
 .foco.am .diz { color: #8a5a00; }
 .bt2.br { background: #fff; }
@@ -286,8 +290,9 @@ body.coletor .inv .lfim { padding: 16px 12px 24px; }
    dar erro com texto girado por transform); o vertical-rl + rotate fica só para navegador antigo que não conhece sideways-lr */
 .fpal .fo .lb { writing-mode: vertical-rl; transform: rotate(180deg); flex: none; width: 9mm; text-align: center; font-size: 10pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; line-height: 1; }
 @supports (writing-mode: sideways-lr) { .fpal .fo .lb { writing-mode: sideways-lr; transform: none; } }
-.fpal .fo .pr { padding: 2mm 4mm; }
-.fpal .fo .nm { width: 100%; max-height: 100%; font-size: 40pt; font-weight: 700; line-height: 1.04; text-transform: uppercase; overflow: hidden; }
+/* código do produto: a etiqueta das caixas. Alinhado com a coluna do palete, embaixo */
+.fpal .fo .pr .cd { width: 34%; flex: none; height: 100%; box-sizing: border-box; border-left: .5mm solid #000; display: flex; align-items: center; min-width: 0; padding-right: 3mm; }
+.fpal .fo .nm { flex: 1; min-width: 0; box-sizing: border-box; padding: 2mm 4mm; max-height: 100%; font-size: 40pt; font-weight: 700; line-height: 1.04; text-transform: uppercase; overflow: hidden; }
 .fpal .fo .valor { flex: 1; min-width: 0; text-align: center; white-space: nowrap; font-size: 60pt; font-weight: 700; line-height: .86; letter-spacing: -.005em; font-variant-numeric: tabular-nums; overflow: hidden; }
 .fpal .fo .valor small { font-size: .4em; margin-left: .15em; letter-spacing: .03em; }
 /* a impressora é preto e branco: a faixa preta é o destaque; print-color-adjust faz sair mesmo com "gráficos de fundo" desligado */

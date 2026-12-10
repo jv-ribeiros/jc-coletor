@@ -326,8 +326,8 @@ const rotas: [string, string, Handler][] = [
   // Coletor › Etiquetas: volume (adesivo na Zebra), produção e recebimento (meia A4 pelo coletor)
   ["GET", "etiquetas/volume/:pedido", ({ p }) => IM.previaAdesivo(Number(p[0]))],
   ["GET", "etiquetas/config", () => IM.configEtiquetas()],
-  ["POST", "etiquetas/paletes", ({ body, usuario }) => IM.imprimirPaletes(body, usuario!)],
-  ["POST", "etiquetas/folhas-a4", ({ body, usuario }) => IM.imprimirFolhasA4(body, usuario!)],
+  ["POST", "etiquetas/paletes", ({ body, usuario }) => RB.imprimirMarcando(body, usuario!, () => IM.imprimirPaletes(body, usuario!))],
+  ["POST", "etiquetas/folhas-a4", ({ body, usuario }) => RB.imprimirMarcando(body, usuario!, () => IM.imprimirFolhasA4(body, usuario!))],
   ["POST", "etiquetas/avulso", ({ body, usuario }) => { evento("etiquetas", String(body.codpro || ""), usuario!, "IMPRIMIU ARMAZENAMENTO AVULSO", { produto: `${body.codpro} ${body.nompro}`, qtd: body.qtd, lote: body.lote || null, validade: body.validade || null, folhas: body.folhas }); return { ok: true }; }],
   ["GET", "etiquetas/producoes", ({ q }) => P.paraEtiquetas(q.get("q") || "")],
   ["GET", "etiquetas/recebimentos", ({ q }) => RB.paraEtiquetas(q.get("q") || "")],

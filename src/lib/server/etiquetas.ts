@@ -36,6 +36,8 @@ const g = globalThis as unknown as { __etqCopiou?: boolean; __etqFila?: Promise<
 // ainda é um destes (ninguém mexeu), a atualização põe o novo no lugar; mexido, fica como está.
 const ANTIGOS = new Set([
   "9648c09d71fc9377e60c0e2630b1a6af8bda9a18fe89f9e11990e17a42d8f563", // 142/volume-completo até a 1.2.23 (sem a logo)
+  "36023a1796ec7e695a62bf39d8dd6a20a5e5da186eaa01b43db85a78bbfaa112", // 142/palete-100x62 até a 1.2.38 (sem o código em destaque)
+  "58d3f675931b9d2419e5bc58b5240a1e243aca9372ab7509417753197e51dcc4", // 180 e 181/palete-10x10 até a 1.2.38 (idem)
 ]);
 const impressao = (arq: string) => createHash("sha256").update(fs.readFileSync(arq, "utf8").replace(/\r\n?/g, "\n")).digest("hex");
 

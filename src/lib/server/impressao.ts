@@ -257,9 +257,12 @@ const alcanca = (host: string, porta: number, ms: number) => new Promise<boolean
 });
 const enviarRede = (ip: string, porta: number, dados: Buffer) => new Promise<void>((ok, falha) => {
   const s = net.connect({ host: ip, port: porta });
+  // enviado: tudo já saiu daqui. Impressora que segura a conexão aberta enquanto imprime NÃO é falha: dizer que não saiu fazia a
+  // pessoa mandar de novo e a folha sair duas vezes.
+  let enviado = false;
   s.setTimeout(8000);
-  s.on("connect", () => s.end(dados));
-  s.on("timeout", () => { s.destroy(); falha(new Erro(`${ip} não respondeu na porta ${porta}. A impressora desligou ou trocou de IP?`)); });
+  s.on("connect", () => s.end(dados, () => { enviado = true; }));
+  s.on("timeout", () => { if (enviado) ok(); s.destroy(); falha(new Erro(`${ip} não respondeu na porta ${porta}. A impressora desligou ou trocou de IP?`)); });
   s.on("error", (e) => falha(new Erro(`${ip} não respondeu na porta ${porta} (${(e as NodeJS.ErrnoException).code || e.message}). A impressora desligou ou trocou de IP?`)));
   s.on("close", (comErro) => { if (!comErro) ok(); });
 });
@@ -363,9 +366,10 @@ function programaCru(): Promise<string> {
     return exe;
   })().finally(() => { g2.__cruExe = undefined; }));
 }
-const cru = (exe: string, fila: string, arq: string, nome: string) => new Promise<{ codigo: number; msg: string }>((ok) =>
+const cru = (exe: string, fila: string, arq: string, nome: string) => new Promise<{ codigo: number; msg: string; demorou?: boolean }>((ok) =>
   execFile(exe, [fila, arq, nome.slice(0, 60)], { windowsHide: true, timeout: 60000 }, (e, out) => {
     const t = String(out || "").trim(), m = /^(-?\d+)\s*(.*)$/.exec(t);
+    if (!m && (e as { killed?: boolean } | null)?.killed) return ok({ codigo: -1, msg: "", demorou: true });
     ok(m ? { codigo: Number(m[1]), msg: m[2] } : { codigo: -1, msg: t || (e as Error | null)?.message || "sem resposta" });
   }));
 
@@ -381,9 +385,11 @@ async function entregar(i: Config, buf: Buffer, nome: string) {
   const arq = path.join(os.tmpdir(), `jc-impressao-${process.pid}-${Date.now()}.prn`);
   fs.writeFileSync(arq, buf);
   try {
-    let r = { codigo: -1, msg: "" };
+    let r: { codigo: number; msg: string; demorou?: boolean } = { codigo: -1, msg: "" };
     try { r = await cru(await programaCru(), caminho(i), arq, nome); } catch (e) { r = { codigo: -1, msg: (e as Error).message }; }
     if (r.codigo === 0) return;
+    // estourou o tempo no meio do envio: pode ter entrado na fila. Mandar de novo pelo outro caminho imprimiria duas vezes.
+    if (r.demorou) throw new Erro(`${caminho(i)} demorou para responder. Veja se saiu na impressora antes de mandar de novo.`);
     // não foi pela fila: tenta o jeito antigo (cópia para o compartilhamento) antes de desistir
     try { await copiar(arq, caminho(i)); return; } catch { /* fica a resposta da fila, que é a mais útil */ }
     let motivo = "";
