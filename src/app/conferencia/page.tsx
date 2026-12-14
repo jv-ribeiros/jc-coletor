@@ -7,7 +7,7 @@ import { Abas, Badge, Button, Card, Carregando, Gaveta, cx, inputCls, useConfirm
 import { Observacao } from "@/components/observacao";
 import { CorteFeito, DialogoCorte, DialogoEstorno } from "@/components/corte-estorno";
 import { FaixaPedidos, PedidoNoDetalhe, usePedidosEstorno } from "@/components/pedidos-estorno";
-import { api, fdata, fq, type Row } from "@/lib/client";
+import { api, fdata, fq, frs, type Row } from "@/lib/client";
 
 type Aba = "abertas" | "faltas" | "conferentes" | "historico";
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -57,7 +57,7 @@ export default function Pagina() {
       <Card className="rounded-t-none border-t-0">
         {!r ? <div className="p-6"><Carregando /></div>
           : aba === "abertas" ? <Abertas l={r.abertas} fila={n?.fila} abrir={setSel} />
-          : aba === "faltas" ? <Faltas l={r.faltas} ranking={r.ranking} abrir={setSel} />
+          : aba === "faltas" ? <Faltas l={r.faltas} ranking={r.ranking} cortes={r.cortes || []} abrir={setSel} />
           : aba === "conferentes" ? <Conferentes l={r.conferentes} />
           : <Historico l={hist} abrir={setSel} />}
       </Card>
@@ -93,29 +93,37 @@ function Abertas({ l, fila, abrir }: { l: Row[]; fila?: number | null; abrir: (i
     <div className="px-4">{controles}</div></>);
 }
 
-function Faltas({ l, ranking, abrir }: { l: Row[]; ranking: Row[]; abrir: (id: number) => void }) {
+// Faltas e cortes: o corte feito no Lieto ao encerrar (motivo e valor por produto) aparece na própria linha da falta
+function Faltas({ l, ranking, cortes, abrir }: { l: Row[]; ranking: Row[]; cortes: Row[]; abrir: (id: number) => void }) {
+  const th = "whitespace-nowrap px-3 py-2.5 font-medium", td = "whitespace-nowrap px-3 py-2.5", tdn = td + " text-right tabular"; // mais justo: cabe o corte sem rolar
   const [b, setB] = useState(""), [st, setSt] = useState(""), [quem, setQuem] = useState("");
   const q = b.trim().toUpperCase(), pessoas = useMemo(() => [...new Set(l.map((x) => x.usuario))].sort(), [l]);
   const f = l.filter((x) => (!st || x.situacao === st) && (!quem || x.usuario === quem) && (!q || `${x.codpro} ${x.nompro} ${x.pedido ?? ""} ${x.romaneio ?? ""} ${x.cliente ?? ""}`.toUpperCase().includes(q)));
   const { itens, controles } = usePaginacao(f, 25, q + st + quem), rk = usePaginacao(ranking, 10);
   return (
-    <div className="grid gap-0 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+    <div className="grid gap-0 xl:grid-cols-[minmax(0,2.3fr)_minmax(0,1fr)]">
       <div className="min-w-0 xl:border-r xl:border-line">
         <div className="flex flex-wrap gap-3 border-b border-line p-4"><input className={inputCls + " min-w-[200px] flex-1"} placeholder="Produto, pedido, cliente" value={b} onChange={(e) => setB(e.target.value)} />
-          <select className={inputCls + " !w-auto"} value={st} onChange={(e) => setSt(e.target.value)}><option value="">Todas as situações</option><option value="ESPERANDO">Esperando você</option><option value="ENCERRADA">Encerrado com divergência</option></select>
+          <select className={inputCls + " !w-auto"} value={st} onChange={(e) => setSt(e.target.value)}><option value="">Todas as situações</option><option value="ESPERANDO">Esperando você</option><option value="CORTADO">Cortado no Lieto</option><option value="ENCERRADA">Encerrado sem corte</option></select>
           <select className={inputCls + " !w-auto"} value={quem} onChange={(e) => setQuem(e.target.value)}><option value="">Todos os conferentes</option>{pessoas.map((p) => <option key={p}>{p}</option>)}</select></div>
         {!f.length ? <p className="p-10 text-center text-sm text-muted">{l.length ? "Nenhuma falta com esse filtro." : "Nenhuma falta no período."}</p> : <>
-          <div className="scroll-fino overflow-x-auto"><table className="w-full text-[13px]"><thead className="text-left text-[12px] text-muted"><tr className="border-b border-line">{["Quando", "Pedido", "Produto", "Pedido", "Conferido", "Falta", "Conferente", "Situação"].map((h, i) => <th key={i} className={th + (i >= 3 && i <= 5 ? " text-right" : "")}>{h}</th>)}</tr></thead>
+          <div className="scroll-fino overflow-x-auto"><table className="w-full text-[13px]"><thead className="text-left text-[12px] text-muted"><tr className="border-b border-line">{["Quando", "Pedido", "Produto", "Pedido", "Conferido", "Falta", "Conferente", "Situação", "Cortado"].map((h, i) => <th key={i} className={th + ((i >= 3 && i <= 5) || i === 8 ? " text-right" : "")}>{h}</th>)}</tr></thead>
             <tbody>{itens.map((x, i) => (
               <tr key={`${x.conf}-${x.codpro}-${i}`} onClick={() => abrir(x.conf)} className="cursor-pointer border-b border-line last:border-0 hover:bg-slate-50">
-                <td className={td + " tabular"}>{fdata(x.quando)}</td><td className={td + " font-semibold tabular"}>{nomePed(x)}</td><td className={td}>{x.codpro} · {x.nompro}</td>
+                <td className={td + " tabular"}>{fdata(x.quando).slice(0, 5)} {hora(x.quando)}</td><td className={td + " font-semibold tabular"}>{nomePed(x)}</td><td className={td + " max-w-[200px] truncate"} title={`${x.codpro} · ${x.nompro}`}>{x.codpro} · {x.nompro}</td>
                 <td className={tdn}>{fq(x.qtd)} <span className="text-muted">{x.unipro}</span></td><td className={tdn}>{fq(x.conferido)}</td>
                 <td className={tdn + " font-semibold " + (x.falta > 0 ? "text-rose-700" : "text-sky-800")} title={x.falta < 0 ? "Sobrou: conferido maior que o pedido" : ""}>{fq(x.falta)}</td>
-                <td className={td}>{x.usuario}</td><td className={td}>{x.situacao === "ESPERANDO" ? <Badge v="AUDITAR">Esperando você</Badge> : <Badge v="ENCERRADO">Encerrado com divergência</Badge>}</td>
+                <td className={td}>{x.usuario}</td><td className={td}>{x.situacao === "ESPERANDO" ? <Badge v="AUDITAR">Esperando você</Badge> : x.situacao === "CORTADO" ? <span title={x.cortadoPor ? `Cortado por ${x.cortadoPor}` : ""}><Badge v="RECONTAR">Cortado</Badge> <span className="text-[12px]">{x.motivo}</span></span> : <Badge v="ENCERRADO">Encerrado sem corte</Badge>}</td>
+                <td className={tdn}>{x.valorCorte != null ? frs(x.valorCorte) : "—"}</td>
               </tr>))}</tbody></table></div>
           <div className="px-4">{controles}</div></>}
       </div>
       <div className="min-w-0 border-t border-line xl:border-t-0">
+        <div className="border-b border-line px-4 py-3.5"><h2 className="text-[15px] font-semibold">Cortes por motivo</h2><p className="text-[12.5px] text-muted">no período · produtos cortados no Lieto e quanto saiu dos pedidos</p></div>
+        {!cortes.length ? <p className="border-b border-line p-6 text-center text-sm text-muted">Nenhum corte no período.</p>
+          : <table className="w-full border-b border-line text-[13px]"><thead className="text-left text-[12px] text-muted"><tr className="border-b border-line"><th className={th}>Motivo</th><th className={th + " text-right"}>Produtos</th><th className={th + " text-right"}>Valor</th></tr></thead>
+            <tbody>{cortes.map((x) => <tr key={x.motivo} className="border-b border-line last:border-0"><td className="px-4 py-2.5">{x.motivo}</td><td className={tdn}>{x.vezes}</td><td className={tdn}>{frs(x.valor)}</td></tr>)}
+              <tr className="font-semibold"><td className="px-4 py-2.5">Total</td><td className={tdn}>{cortes.reduce((s, x) => s + x.vezes, 0)}</td><td className={tdn}>{frs(cortes.reduce((s, x) => s + x.valor, 0))}</td></tr></tbody></table>}
         <div className="border-b border-line px-4 py-3.5"><h2 className="text-[15px] font-semibold">Produtos que mais faltam</h2><p className="text-[12.5px] text-muted">no período · vezes que faltou e quanto</p></div>
         {!ranking.length ? <p className="p-8 text-center text-sm text-muted">Nenhum produto faltou no período.</p> : <>
           <table className="w-full text-[13px]"><thead className="text-left text-[12px] text-muted"><tr className="border-b border-line"><th className={th}>Produto</th><th className={th + " text-right"}>Vezes</th><th className={th + " text-right"}>Falta</th></tr></thead>

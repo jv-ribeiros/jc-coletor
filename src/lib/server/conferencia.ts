@@ -529,16 +529,25 @@ export async function relatorio(q: URLSearchParams) {
   const faltas: Row[] = [];
   for (const c of [...conf.filter((x) => x.status === "ENCERRADA" || x.status === "CONFERIDA"), ...(db().prepare("SELECT * FROM conferencias WHERE status = 'CONTANDO' AND aguarda_em IS NOT NULL").all() as Row[])]) {
     const esperando = c.status === "CONTANDO";
+    // corte feito no Lieto ao encerrar: motivo e valor por produto (um produto pode ter mais de uma linha no pedido)
+    const ct = new Map<string, Row>();
+    if (c.corte) for (const l of (JSON.parse(c.corte) as PlanoCorte).linhas) { const x = ct.get(l.codpro) || { motivo: l.motivo, cortado: 0, valor: 0 }; x.cortado = r4(x.cortado + l.antes - l.depois); x.valor = Math.round((x.valor + (l.antes - l.depois) * l.prepro) * 100) / 100; ct.set(l.codpro, x); }
     for (const i of JSON.parse(c.itens) as Item[]) {
       const f = r4(i.qtd - final(i));
       if (f === 0) continue;
-      faltas.push({ conf: c.id, quando: esperando ? c.aguarda_em : c.fim_em, pedido: c.pedido, romaneio: c.romaneio, cliente: c.cliente, codpro: i.codpro, nompro: i.nompro, unipro: i.unipro, qtd: i.qtd, conferido: final(i), falta: f, usuario: c.usuario, situacao: esperando ? "ESPERANDO" : "ENCERRADA" });
+      const k = ct.get(i.codpro);
+      faltas.push({ conf: c.id, quando: esperando ? c.aguarda_em : c.fim_em, pedido: c.pedido, romaneio: c.romaneio, cliente: c.cliente, codpro: i.codpro, nompro: i.nompro, unipro: i.unipro, qtd: i.qtd, conferido: final(i), falta: f, usuario: c.usuario,
+        situacao: esperando ? "ESPERANDO" : k ? "CORTADO" : "ENCERRADA", motivo: k?.motivo || null, cortado: k?.cortado ?? null, valorCorte: k?.valor ?? null, cortadoPor: k ? c.fim_por : null });
     }
   }
   faltas.sort((a, b) => String(b.quando || "").localeCompare(String(a.quando || "")));
   const rk = new Map<string, Row>();
   for (const f of faltas) if (f.falta > 0) { const r = rk.get(f.codpro) || { codpro: f.codpro, nompro: f.nompro, unipro: f.unipro, vezes: 0, falta: 0 }; r.vezes++; r.falta = r4(r.falta + f.falta); rk.set(f.codpro, r); }
   const ranking = [...rk.values()].sort((a, b) => b.vezes - a.vezes || b.falta - a.falta);
+  // cortes por motivo no período
+  const pm = new Map<string, Row>();
+  for (const f of faltas) if (f.situacao === "CORTADO") { const r = pm.get(f.motivo) || { motivo: f.motivo, vezes: 0, valor: 0 }; r.vezes++; r.valor = Math.round((r.valor + f.valorCorte) * 100) / 100; pm.set(f.motivo, r); }
+  const cortes = [...pm.values()].sort((a, b) => b.valor - a.valor);
 
   // conferentes e números do período
   const fim = conf.filter((c) => c.status === "CONFERIDA" || c.status === "ENCERRADA");
@@ -562,7 +571,7 @@ export async function relatorio(q: URLSearchParams) {
     numeros: { fila: filaN, filaDesde, emConferencia: abertasL.length, paradas: abertasL.filter((a) => a.parada).length, esperando: abertasL.filter((a) => a.aguarda).length,
       conferidos: fim.length, itens: fim.reduce((s, c) => s + (JSON.parse(c.itens) as Item[]).length, 0), semDivergencia: fim.length ? Math.round((conferidas / fim.length) * 100) : null, conferidas, encerradas: fim.length - conferidas,
       tempoMedio: fim.length ? Math.round(fim.reduce((s, c) => s + minutos(c.criado_em, c.fim_em), 0) / fim.length) : null },
-    abertas: abertasL, faltas, ranking, conferentes,
+    abertas: abertasL, faltas, ranking, cortes, conferentes,
   };
 }
 
