@@ -1,6 +1,6 @@
 // Importação de XML de venda (NF-e emitida fora do Lieto com o CNPJ da empresa).
 // Vigia a pasta e as subpastas, lê, valida e concilia produtos (a gravação no Lieto fica em xmlimport.ts).
-// Depois de importado, o arquivo é COPIADO (o original nunca é apagado nem movido) para <config.xml.importadas>/AAAA-MM (mês de emissão).
+// Depois de importado, o arquivo é COPIADO (o original nunca é apagado nem movido) para <config.xml.importadas>/MM-AAAA (mês de emissão), com o nome [CHAVE]-nfe.xml.
 // Produto NUNCA é casado só pelo código do XML (cProd): o código é de quem emitiu e pode coincidir com outro produto do Lieto.
 import fs from "node:fs";
 import os from "node:os";
@@ -188,27 +188,27 @@ export async function navegar(p: string) {
   return { atual: d, acima: acima === d ? "" : acima, pastas: l.filter((x) => x.isDirectory() && !x.name.startsWith("$")).map((x) => path.join(d, x.name)).sort((a, b) => a.localeCompare(b)).slice(0, 500), xmls: l.filter((x) => x.isFile() && /\.xml$/i.test(x.name)).length };
 }
 
-// Copia o XML importado para Importadas/AAAA-MM e confere a cópia. O original NUNCA é apagado, movido ou alterado.
-// Falhar aqui não desfaz a importação: a próxima leitura da pasta tenta de novo.
+// Copia o XML importado para Importadas/MM-AAAA (mês de emissão) com o nome [CHAVE]-nfe.xml e confere a cópia.
+// O original NUNCA é apagado, movido ou alterado. Falhar aqui não desfaz a importação: a próxima leitura da pasta tenta de novo.
 export function arquivar(chave: string, origem?: string) {
   const base = getConfig().xml?.importadas, x = db().prepare("SELECT arquivo, conteudo, emissao, status, arquivado FROM xmls WHERE chave = ?").get(chave) as Row | undefined;
   if (!base || !x || x.status !== "IMPORTADA") return;
-  if (x.arquivado && fs.existsSync(x.arquivado)) return; // já tem cópia
+  const em = String(x.emissao), dir = path.join(base, `${em.slice(5, 7)}-${em.slice(0, 4)}`), destino = path.join(dir, `${chave}-nfe.xml`);
+  if (x.arquivado && igual(String(x.arquivado), destino) && fs.existsSync(destino)) return; // já tem cópia no padrão
+  const grava = () => db().prepare("UPDATE xmls SET arquivado = ? WHERE chave = ?").run(destino, chave);
   const arq = String(origem || x.arquivo || ""), vigiada = path.isAbsolute(arq) && pastas().some((p) => dentro(p, arq)) && !(dentro(base, arq) && !pastas().some((p) => igual(p, base) || dentro(base, p)));
-  const dir = path.join(base, String(x.emissao).slice(0, 7));
   fs.mkdirSync(dir, { recursive: true });
-  let destino = path.join(dir, path.basename(arq) || `${chave}-nfe.xml`);
-  if (vigiada && mesmoLugar(arq, destino)) return; // já está no lugar, mesmo com outro nome de caminho
+  if (vigiada && mesmoLugar(arq, destino)) return void grava(); // já está no lugar, mesmo com outro nome de caminho
+  if (fs.existsSync(destino)) return void grava(); // a mesma chave já está salva: não sobrescreve
   let dados = Buffer.from(String(x.conteudo), "utf8");
   if (vigiada && fs.existsSync(arq)) {
     dados = fs.readFileSync(arq);
     const r = ler(decodificar(dados));
     if (r.tipo !== "nota" || r.nota.chave !== chave) throw new Erro("O arquivo na pasta não é mais esta nota: não foi copiado.");
   }
-  if (fs.existsSync(destino) && !fs.readFileSync(destino).equals(dados)) destino = path.join(dir, `${chave}-nfe.xml`); // mesmo nome, outro conteúdo
-  if (!fs.existsSync(destino)) fs.writeFileSync(destino, dados, { flag: "wx" });
+  fs.writeFileSync(destino, dados, { flag: "wx" });
   if (!fs.readFileSync(destino).equals(dados)) throw new Erro("Cópia do XML não confere.");
-  db().prepare("UPDATE xmls SET arquivado = ? WHERE chave = ?").run(destino, chave);
+  grava();
 }
 
 export function receber(arquivo: string, conteudo: string) {
