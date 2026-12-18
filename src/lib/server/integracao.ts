@@ -3,7 +3,7 @@
 // Empresa: fixa, em Sistema › Empresa por rotina ("Pedidos da API"), como perdas e retornos.
 // Uma chave por vendedor (a chave já diz qual vendedor do Lieto); as chaves da mesma ORIGEM compartilham os vínculos
 // de produto e de condição (api_depara). Cliente: achado no Lieto pelo CPF/CNPJ.
-// Tudo vinculado: o pedido é LANÇADO no Lieto sozinho, em aberto (SITDOC 'PED'), igual ao que o Lieto grava (PEDIDOS1/2/3/4).
+// Tudo vinculado: o pedido é LANÇADO no Lieto sozinho, como digitado (SITDOC 'DIG': o Lieto finaliza, recalcula e passa para 'PED'), igual ao que o Lieto grava (PEDIDOS1/2/3/4).
 // Eventos devolvidos ao parceiro (webhook + /faturados), cada um com seq novo:
 //   pedido.faturado      -> DATFAT no Lieto (há pedido faturado sem nota)
 //   pedido.nfe_emitida   -> nota ligada aos itens (NOTAS2.IDEPED) com chave (NFECHA) e protocolo (NFEPRO)
@@ -328,7 +328,7 @@ export async function cancelar(id: number, b: Row, u: Usuario) {
 }
 
 // ---------------- estorno: tira o pedido do Lieto e devolve para a fila (para corrigir vínculo, preço ou quantidade) ----------------
-// Só pedido em aberto (SITDOC 'PED', sem DATFAT) e que tenha sido lançado por nós (marca no OBSINT).
+// Só pedido em aberto (SITDOC 'DIG' ou 'PED', sem DATFAT) e que tenha sido lançado por nós (marca no OBSINT).
 // No Lieto, excluir o pedido apaga em CASCATA movimento de estoque, lotes, despesas, comissões… Por isso só exclui se o pedido
 // não tem NADA ligado além dos próprios itens (PEDIDOS2), PEDIDOS3 e parcelas (PEDIDOS4). Qualquer outra ligação: recusa e diz qual.
 // O estoque reservado volta pelo próprio Lieto (TRG_COMPENSAESTOQUE_PEDIDOS2 no delete).
@@ -354,7 +354,7 @@ export async function estornar(id: number, b: Row, u: Usuario) {
     if (!pd) return false; // já excluído no Lieto: só devolve para a fila
     if (!num(pd.NOSSA)) throw new Erro(`O pedido ${p.numdoc} do Lieto não tem a marca "${marca(id)}": não foi lançado por aqui, não mexo nele.`);
     if (pd.DATFAT) throw new Erro(`O pedido ${p.numdoc} já foi faturado no Lieto. Estorne o faturamento no Lieto primeiro.`);
-    if (txt(pd.SITDOC) && txt(pd.SITDOC) !== "PED") throw new Erro(`O pedido ${p.numdoc} está com situação ${txt(pd.SITDOC)} no Lieto (não está mais em aberto).`);
+    if (txt(pd.SITDOC) && !["DIG", "PED"].includes(txt(pd.SITDOC))) throw new Erro(`O pedido ${p.numdoc} está com situação ${txt(pd.SITDOC)} no Lieto (não está mais em aberto).`);
     const ides = (await fbConsultar(t, "select numide from pedidos2 where numdoc = ?", [p.numdoc])).map((x) => num(x.NUMIDE));
     for (const [tab, col, tipo] of LIGADOS) {
       if (tipo === "ide" && !ides.length) continue;
@@ -394,7 +394,7 @@ export async function comparar(id: number) {
   if (!p) throw new Erro("Pedido não encontrado.", 404);
   const an = analisar(p), d = JSON.parse(p.dados);
   return comConexao(async (c) => {
-    const cli = p.codcli ? (await fbConsultar(c, "select codtab from clientes where codcli = ?", [p.codcli]))[0] : null, codtab = cli ? num(cli.CODTAB) : 0;
+    const cli = p.codcli ? (await fbConsultar(c, "select codtab from clientes where codcli = ?", [p.codcli]))[0] : null, codtab = cli ? num(cli.CODTAB) || 1 : 0; // sem tabela no cliente: Tabela Ossocão (1), como no lançamento
     const lanc = p.numdoc ? await fbConsultar(c, "select idepro, codpro, nompro, unipro, qntpro, prepro from pedidos2 where numdoc = ? order by idepro", [p.numdoc]) : [];
     const doLieto = new Map(lanc.map((x) => [num(x.IDEPRO), x]));
     const cache = new Map<string, Row | null>();
@@ -478,7 +478,8 @@ export function revogarChave(id: number, u: Usuario) {
 
 // ---------------- lançamento no Lieto ----------------
 // Pedido em aberto, com os mesmos valores dos pedidos digitados no Lieto (conferidos nos pedidos reais):
-// SITDOC 'PED', PEDORC 'P', TIPPDE '1', TIPPRE 'T', INDPRE '6'; portador, transportadora e tabela vêm do cadastro do cliente.
+// SITDOC 'DIG' (digitado: o Lieto finaliza e recalcula impostos/totais), PEDORC 'P', TIPPDE '1', TIPPRE 'C', INDPRE '6'; portador, transportadora e tabela vêm do cadastro do cliente (sem tabela: 1, Ossocão).
+// TIPFRE: 0 = CIF, também quando não vem ou vem 9 (o Lieto não conhece o 9 da NF-e: a tela mostra "-").
 // Uma transação: ou entra tudo (cabeçalho, itens, parcelas) ou nada. OBSINT leva a marca "PEDIDO API #id" para reconciliar.
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100, r5 = (n: number) => Math.round((n + Number.EPSILON) * 1e5) / 1e5;
 const cx = (s: unknown, n: number) => String(s ?? "").trim().slice(0, n);
@@ -487,6 +488,24 @@ function inserir(t: Conexao, tabela: string, o: Row) {
   const ks = Object.keys(o).filter((k) => o[k] !== undefined);
   return executar(t, `insert into ${tabela} (${ks.join(", ")}) values (${ks.map(() => "?").join(", ")})`, ks.map((k) => o[k]));
 }
+// Fiscal do item (PEDIDOS2.IDENCM -> FISCAL2.NUMIDE), como o Lieto escolhe: NCM do produto (IDENBM -> NBM.CODIDE),
+// tipo do cliente (CLIENTES.CODTIP: não contribuinte, contribuinte, interestadual...), UF do cliente, venda (VND) e empresa.
+// Não usa "o primeiro do NCM" nem "o da última nota do produto": isso trazia a tributação de outro tipo de cliente.
+async function fiscalDe(t: Conexao, pr: Row, cli: Row, codemp: number) {
+  const ide = num(pr.IDENBM), tip = num(cli.CODTIP), uf = txt(cli.ESTCLI);
+  if (!ide) throw new Erro(`Produto ${txt(pr.CODPRO)} sem NCM no Lieto.`);
+  if (!tip) throw new Erro(`Cliente ${num(cli.CODCLI)} sem tipo de cliente no Lieto.`);
+  const f = (await fbConsultar(t, "select first 1 numide from fiscal2 where codide = ? and codtip = ? and estcli = ? and tippro = 'VND' and codemp = ? order by numide", [ide, tip, uf, codemp]))[0];
+  if (!f) throw new Erro(`NCM do produto ${txt(pr.CODPRO)} sem tributação no Lieto para cliente tipo ${tip}, UF ${uf}, empresa ${codemp}.`);
+  return num(f.NUMIDE);
+}
+// Colunas de valor que o Lieto grava com 0 (nunca NULL) num pedido digitado; várias não podem ser nulas (VDEPED, PDEPED, CODVEN...).
+// ALIICM, BASSUB e PORIVA vão 0: o Lieto recalcula ao finalizar o pedido (SITDOC 'DIG'). CHANFO fica vazio.
+const zeros = (cs: string) => Object.fromEntries(cs.split(" ").map((c) => [c, 0]));
+const vazios = (cs: string) => Object.fromEntries(cs.split(" ").map((c) => [c, ""]));
+const ZERO_PED1 = { ...zeros("VALSUB VALACR VDENOR NUMROM NUMNET PDENOR PORCOM QNTVOL NUMVOL VALIPI VALPRM VALTRO CARMED VALOUT SINVAL FRECUS NUMORC ORDROM NUMLAT NUMLON"), ...vazios("PLAVEI ESTVEI ESPVOL MARVOL NOMRET HISALT") };
+const VAZIO_PED2 = vazios("NUMLOT PARTOT PEDCLI TEMVDE OBSPRO CHANFO"), VAZIO_PED4 = vazios("TIPDOC AUTCAR");
+const ZERO_PED2 = zeros("VACNOR VALCOE VDEUNI VALSUB BASSUB PDEDES VDEPED PDENOR MEDCHA LARGUR COMPRI PORCOM PORIVA PDEPED ALIIPI QNTCAI VALFCP VALDSO CODVEN NUMPRM ALIICM VALFRE VALOUT ITECLI");
 const gen = async (t: Conexao, g: string) => num((await fbConsultar(t, `select gen_id(${g}, 1) n from rdb$database`))[0].N);
 
 // um lançamento por vez em todo o processo
@@ -510,23 +529,23 @@ async function lancarAgora(id: number) {
       if (!(await fbConsultar(t, "select codven from vendedores where codven = ?", [p.codven]))[0]) throw new Erro(`Vendedor ${p.codven} da chave não existe no Lieto.`);
       const cond = (await fbConsultar(t, "select * from condicoes where codcon = ?", [an.condicao ? Number(an.condicao.destino) : num(cli.CODCON)]))[0];
       if (!cond) throw new Erro("Condição de pagamento não existe no Lieto (nem o pedido nem o cliente têm uma válida).");
-      const agoraD = new Date(), hora = agora().slice(11, 19), datdoc = dataDe(d.data), codtab = num(cli.CODTAB), codcor = num(cli.CODCOR);
+      const agoraD = new Date(), hora = agora().slice(11, 19), datdoc = dataDe(d.data), codtab = num(cli.CODTAB) || 1, codcor = num(cli.CODCOR);
       const linhas: Row[] = [];
       for (const [n, i] of (d.itens as Row[]).entries()) {
         const v = an.itens[n], pr = (await fbConsultar(t, "select * from produtos where codpro = ?", [v.destino]))[0];
         if (!pr) throw new Erro(`Produto ${v.destino} (vinculado ao ${v.codigo}) não existe no Lieto.`);
-        const ult = (await fbConsultar(t, "select first 1 idencm from notas2 where codpro = ? and idencm > 0 order by numide desc", [v.destino]))[0];
+        const idencm = await fiscalDe(t, pr, cli, codemp);
         const qtd = Math.round(i.quantidade * v.fator * 1e4) / 1e4, preco = r5(i.precoUnitario / v.fator), tab = r5((i.precoTabela ?? i.precoUnitario) / v.fator);
-        linhas.push({ CODPRO: txt(pr.CODPRO), CODINT: num(pr.CODINT), NOMPRO: cx(pr.NOMPRO, 50), UNIPRO: cx(pr.UNIPRO, 3), QNTPRO: qtd, PRECUS: num(pr.PRECUS), PREORI: tab, PREPRO: preco, VDENOR: preco, PRETAB: tab,
-          TIPPRO: "VND", BAIEST: "S", SERPEC: "P", IDEPRO: n + 1, CODDES: 1, CODTAB: codtab, IDENCM: ult ? num(ult.IDENCM) : null, IDENBM: pr.IDENBM ?? null, VALFRE: r2(i.frete || 0), VALOUT: r2(i.outras || 0),
-          ITECLI: i.itemPedido || 0, OBSPRO: cx(i.observacao, 100) || undefined, HORPRO: hora, COMMAN: "A", _pb: num(pr.PESBRU) * qtd, _pl: num(pr.PESLIQ) * qtd, _tot: qtd * preco + r2(i.frete || 0) + r2(i.outras || 0) });
+        linhas.push({ ...ZERO_PED2, ...VAZIO_PED2, CODPRO: txt(pr.CODPRO), CODINT: num(pr.CODINT), NOMPRO: cx(pr.NOMPRO, 50), UNIPRO: cx(pr.UNIPRO, 3), QNTPRO: qtd, PRECUS: num(pr.PRECUS), PREORI: tab, PREPRO: preco, VDENOR: preco, PRETAB: tab,
+          TIPPRO: "VND", BAIEST: "S", SERPEC: "P", IDEPRO: n + 1, CODDES: 1, CODTAB: codtab, IDENCM: idencm, IDENBM: num(pr.IDENBM), VALFRE: r2(i.frete || 0), VALOUT: r2(i.outras || 0),
+          ITECLI: i.itemPedido || 0, OBSPRO: cx(i.observacao, 100), HORPRO: hora, COMMAN: "A", _pb: num(pr.PESBRU) * qtd, _pl: num(pr.PESLIQ) * qtd, _tot: qtd * preco + r2(i.frete || 0) + r2(i.outras || 0) });
       }
       const total = r2(linhas.reduce((s, l) => s + l._tot, 0)), soma = (k: string) => Math.round(linhas.reduce((s, l) => s + l[k], 0) * 1e4) / 1e4;
       const numdoc = await gen(t, "gen_pedidos1");
       await inserir(t, "pedidos1", {
-        NUMDOC: numdoc, CODCLI: p.codcli, DATDOC: datdoc, NUMORC: 0, CODVEN: p.codven, CODCON: num(cond.CODCON), CODCOR: codcor, CODTRA: num(cli.CODTRA), TOTPED: total, PDEQNT: 100,
-        TIPFRE: d.tipoFrete || "9", PESBRU: soma("_pb"), PESLIQ: soma("_pl"), PEDORC: "P", TIPPDE: "1", DATENT: d.entrega ? dataDe(d.entrega) : datdoc, TIPPRE: "T", CODEMP: codemp,
-        FUNCON: usu, CODUSU: usu, HORENT: d.horaEntrega || hora.slice(0, 5), SITDOC: "PED", DATALT: agoraD, COMMAN: "A", PESMAN: "A", MODNOT: "N", INDPRE: "6", BAIEST: "S", FRERED: "0",
+        ...ZERO_PED1, NUMDOC: numdoc, CODCLI: p.codcli, DATDOC: datdoc, NUMORC: 0, CODVEN: p.codven, CODCON: num(cond.CODCON), CODCOR: codcor, CODTRA: num(cli.CODTRA), TOTPED: total, PDEQNT: 100,
+        TIPFRE: d.tipoFrete && d.tipoFrete !== "9" ? d.tipoFrete : "0", PESBRU: soma("_pb"), PESLIQ: soma("_pl"), PEDORC: "P", TIPPDE: "1", DATENT: d.entrega ? dataDe(d.entrega) : datdoc, TIPPRE: "C", CODEMP: codemp,
+        FUNCON: usu, CODUSU: usu, HORENT: d.horaEntrega || hora.slice(0, 5), SITDOC: "DIG", DATALT: agoraD, COMMAN: "A", PESMAN: "A", MODNOT: "N", INDPRE: "6", BAIEST: "S", FRERED: "0",
         PEDCLI: cx(p.numero, 15), OBSPED: obsErp(d.observacao, 2000) || undefined, OBSINT: `${marca(id)} - ${obsErp(p.origem, 40)} - ${obsErp(p.chave_nome, 40)}`,
       });
       await inserir(t, "pedidos3", { NUMDOC: numdoc });
@@ -538,7 +557,7 @@ async function lancarAgora(id: number) {
         const np = Math.max(1, num(cond.QNTPAR)), base = Math.floor((total * 100) / np) / 100;
         for (let q = 1; q <= np; q++) { const ven = new Date(datdoc); ven.setDate(ven.getDate() + num(cond["DIAS" + String(q).padStart(2, "0")])); parc.push({ n: String(q), ven, valor: q === np ? r2(total - base * (np - 1)) : base }); }
       }
-      for (const x of parc) await inserir(t, "pedidos4", { NUMIDE: await gen(t, "gen_pedidos4"), NUMDOC: numdoc, NUMPAR: x.n, CODCOR: codcor, DATVEN: x.ven, VALPAR: x.valor, FATNOT: "F", PAGANT: "N" });
+      for (const x of parc) await inserir(t, "pedidos4", { ...VAZIO_PED4, NUMIDE: await gen(t, "gen_pedidos4"), NUMDOC: numdoc, NUMPAR: x.n, CODCOR: codcor, DATVEN: x.ven, VALPAR: x.valor, FATNOT: "F", PAGANT: "N" });
       return numdoc;
     });
     db().prepare("UPDATE api_pedidos SET situacao = 'LANCADO', numdoc = ?, lancado_em = ?, erro_lieto = NULL WHERE id = ? AND situacao = 'RECEBIDO'").run(numdoc, agora(), id);

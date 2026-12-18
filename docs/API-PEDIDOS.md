@@ -50,7 +50,7 @@ Campos (* obrigatório). Campo que não estiver aqui é recusado.
 | `entrega` | data |
 | `horaEntrega` | `HH:MM` |
 | `condicao` | o seu código da condição de pagamento, até 20 |
-| `tipoFrete` | `"0"` emitente, `"1"` destinatário, `"2"` terceiros, `"9"` sem frete |
+| `tipoFrete` | `"0"` emitente, `"1"` destinatário, `"2"` terceiros, `"9"` sem frete (não informado ou `"9"`: entra como `"0"`) |
 | `total` | número, 2 casas (só conferência: o total é recalculado pelos itens) |
 | `observacao` | texto, até 2000 |
 | `cliente.documento` * | CPF ou CNPJ, com ou sem pontuação |
